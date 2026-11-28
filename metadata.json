@@ -1,0 +1,6 @@
+{
+  "name": "Creator World",
+  "description": "Multi-user Facebook publishing and creator management platform with Meta OAuth login, per-user Facebook Page isolation, text/photo/video publishing and scheduling, analytics reports, and Free/VIP plans with Google AdMob.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
