@@ -1,3 +1,4 @@
+
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
@@ -6,16 +7,6 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
-    cleartext: true,
-    allowNavigation: [
-      'https://*.facebook.com',
-      'https://m.facebook.com',
-      'https://graph.facebook.com',
-      'https://*.run.app',
-    ],
-  },
-  android: {
-    allowMixedContent: true,
   },
 };
 
