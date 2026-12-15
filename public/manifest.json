@@ -1,0 +1,9 @@
+{
+  "name": "Creator World",
+  "short_name": "Creator World",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fff1f2",
+  "theme_color": "#e11d48",
+  "description": "Android Creator World workspace for Facebook Pages and local creator tools."
+}
