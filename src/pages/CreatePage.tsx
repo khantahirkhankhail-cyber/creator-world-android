@@ -1,94 +1,94 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useRef, useState } from 'react';
 import {
   BookmarkPlus,
   CheckCircle2,
   Facebook,
-  FolderOpen,
+  Image as ImageIcon,
   Send,
-  Sparkles,
   Trash2,
+  Video,
+  X,
 } from 'lucide-react';
 
 import { PostDraft, PostItem, UserProfile } from '../types';
 import { storageService } from '../services/storageService';
 import { metaGraphService } from '../services/metaGraphService';
-import {
-  formatTimeLabel,
-  readFileAsDataUrl,
-} from '../utils/formatters';
+import { readFileAsDataUrl } from '../utils/formatters';
 
 interface CreatePageProps {
   user: UserProfile;
 }
 
+type PostMode = 'text' | 'image' | 'video';
+
 export default function CreatePage({ user }: CreatePageProps) {
-  const navigate = useNavigate();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const connectedPages = storageService.getFacebookPages();
-
-  const [postMode, setPostMode] = useState<
-    'text' | 'image' | 'video'
-  >('text');
-
+  const [postMode, setPostMode] = useState<PostMode>('text');
   const [caption, setCaption] = useState('');
   const [mediaUrl, setMediaUrl] = useState('');
   const [mediaName, setMediaName] = useState('');
+  const [publishToFb, setPublishToFb] = useState(false);
+  const [selectedPageId, setSelectedPageId] = useState('');
 
+  const [pages] = useState(() => storageService.getFacebookPages());
   const [drafts, setDrafts] = useState<PostDraft[]>(() =>
     storageService.getDrafts()
   );
 
-  const [publishToFb, setPublishToFb] = useState(
-    connectedPages.length > 0
-  );
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
 
-  const [selectedPageId, setSelectedPageId] = useState(
-    connectedPages[0]?.id || ''
-  );
+  const resetForm = () => {
+    setPostMode('text');
+    setCaption('');
+    setMediaUrl('');
+    setMediaName('');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
 
-  const [submitting, setSubmitting] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const handleGalleryPick = async (
-    e: React.ChangeEvent<HTMLInputElement>
+  const handleFileSelect = async (
+    event: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const file = e.target.files?.[0];
-
+    const file = event.target.files?.[0];
     if (!file) return;
 
-    const isVideo = file.type.startsWith('video/');
-    const isImage = file.type.startsWith('image/');
+    setError('');
+    setMessage('');
 
-    if (!isVideo && !isImage) {
-      setErrorMessage('Select an image or video file from your device.');
-      e.target.value = '';
+    const isImage = file.type.startsWith('image/');
+    const isVideo = file.type.startsWith('video/');
+
+    if (!isImage && !isVideo) {
+      setError('Please select an image or video file.');
+      return;
+    }
+
+    if (file.size > 50 * 1024 * 1024) {
+      setError('File size must be less than 50 MB.');
       return;
     }
 
     try {
-      setErrorMessage(null);
-
       const dataUrl = await readFileAsDataUrl(file);
 
       setMediaUrl(dataUrl);
       setMediaName(file.name);
-      setPostMode(isVideo ? 'video' : 'image');
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : 'Failed to load gallery file.'
-      );
-    } finally {
-      e.target.value = '';
+      setPostMode(isImage ? 'image' : 'video');
+    } catch {
+      setError('Could not read this file. Please try another file.');
     }
   };
 
-  const handleSaveDraft = () => {
+  const saveDraft = () => {
+    setError('');
+    setMessage('');
+
     if (!caption.trim() && !mediaUrl) {
-      setErrorMessage('Add text or media before saving a draft.');
+      setError('Please write something or select a media file.');
       return;
     }
 
@@ -98,92 +98,93 @@ export default function CreatePage({ user }: CreatePageProps) {
       mediaUrl: mediaUrl || undefined,
       mediaName: mediaName || undefined,
       mediaType: postMode === 'text' ? undefined : postMode,
-      savedAt: formatTimeLabel(),
+      savedAt: new Date().toISOString(),
     };
 
-    const updated = [draft, ...drafts];
-
-    setDrafts(updated);
+    const updated = [draft, ...storageService.getDrafts()];
     storageService.saveDrafts(updated);
+    setDrafts(updated);
 
-    setStatusMessage('Draft saved locally.');
-    setErrorMessage(null);
+    setMessage('Draft saved on this device.');
   };
 
-  const handleLoadDraft = (draft: PostDraft) => {
+  const loadDraft = (draft: PostDraft) => {
     setCaption(draft.caption);
     setMediaUrl(draft.mediaUrl || '');
     setMediaName(draft.mediaName || '');
     setPostMode(draft.mediaType || 'text');
-
-    setStatusMessage('Draft loaded into editor.');
-    setErrorMessage(null);
+    setMessage('Draft loaded.');
+    setError('');
   };
 
-  const handleDeleteDraft = (id: string) => {
-    const updated = drafts.filter((d) => d.id !== id);
-
-    setDrafts(updated);
+  const deleteDraft = (id: string) => {
+    const updated = drafts.filter((draft) => draft.id !== id);
     storageService.saveDrafts(updated);
+    setDrafts(updated);
+    setMessage('Draft deleted.');
   };
 
-  const handlePublish = async (
-    e: React.FormEvent
-  ) => {
-    e.preventDefault();
+  const handlePublish = async () => {
+    setError('');
+    setMessage('');
 
     if (!caption.trim() && !mediaUrl) {
-      setErrorMessage(
-        'Write a caption or select media before publishing.'
+      setError('Please write a caption or select media.');
+      return;
+    }
+
+    if (publishToFb && !selectedPageId) {
+      setError('Please select a Facebook Page first.');
+      return;
+    }
+
+    if (publishToFb && postMode === 'video') {
+      setError(
+        'Video publishing is not enabled in the current Meta service. Your video can be saved locally as a post.'
       );
       return;
     }
 
-    setSubmitting(true);
-    setErrorMessage(null);
-    setStatusMessage(null);
+    if (
+      publishToFb &&
+      postMode === 'image' &&
+      mediaUrl.startsWith('data:')
+    ) {
+      setError(
+        'A gallery image is saved locally, but this version cannot upload it directly to Facebook. Use a public HTTPS image URL instead.'
+      );
+      return;
+    }
 
-    let fbPostId: string | undefined;
-    let publishedToFacebook = false;
+    setLoading(true);
 
     try {
-      if (publishToFb) {
-        const target = connectedPages.find(
-          (p) => p.id === selectedPageId
-        );
+      let facebookPostId: string | undefined;
 
-        if (!target || !target.accessToken) {
-          throw new Error(
-            'Select a connected Facebook Page with an access token.'
-          );
+      if (publishToFb) {
+        const page = pages.find((item) => item.id === selectedPageId);
+
+        if (!page) {
+          setError('Selected Facebook Page was not found.');
+          setLoading(false);
+          return;
         }
 
-        const res = await metaGraphService.publishToPage({
-          pageId: target.id,
-          pageAccessToken: target.accessToken,
-          message:
-            caption.trim() ||
-            mediaName ||
-            'Post from Creator World',
+        const result = await metaGraphService.publishToPage({
+          pageId: page.id,
+          pageAccessToken: page.accessToken,
+          message: caption.trim() || mediaName || 'Post from Creator World',
           mediaUrl: mediaUrl || undefined,
-
-          // Meta service uses photo/video terminology.
-          mediaType:
-            postMode === 'text'
-              ? undefined
-              : postMode === 'image'
-                ? 'photo'
-                : 'video',
+          mediaType: postMode === 'text' ? undefined : postMode,
         });
 
-        if (!res.success) {
-          throw new Error(
-            `Facebook Graph API Error: ${res.error}`
-          );
+        if (!result.success) {
+          setError(result.error || 'Facebook publishing failed.');
+          setLoading(false);
+          return;
         }
 
-        fbPostId = res.postId;
-        publishedToFacebook = true;
+        facebookPostId = result.postId;
       }
 
       const newPost: PostItem = {
@@ -192,294 +193,307 @@ export default function CreatePage({ user }: CreatePageProps) {
         authorName: user.name,
         authorUsername: user.username,
         authorAvatar: user.avatarUrl,
-        caption:
-          caption.trim() ||
-          mediaName ||
-          'Media post',
+        caption: caption.trim(),
         mediaUrl: mediaUrl || undefined,
         mediaName: mediaName || undefined,
-
-        mediaType:
-          postMode === 'text'
-            ? undefined
-            : postMode,
-
+        mediaType: postMode === 'text' ? undefined : postMode,
         likes: 0,
         likedByMe: false,
         comments: [],
-        createdAt: formatTimeLabel(),
-        publishedToFacebook,
-        fbPostId,
-        isDemo: false,
+        createdAt: new Date().toISOString(),
+        publishedToFacebook: publishToFb,
+        fbPostId: facebookPostId,
       };
 
       storageService.addPost(newPost);
 
-      setStatusMessage(
-        publishedToFacebook
-          ? `Published to Facebook Page and saved to local feed.`
-          : 'Saved to local feed only.'
+      setMessage(
+        publishToFb
+          ? 'Successfully published to Facebook and saved locally.'
+          : 'Post saved locally on this device. It was not published to Facebook.'
       );
 
-      setCaption('');
-      setMediaUrl('');
-      setMediaName('');
-      setPostMode('text');
-
-      setTimeout(() => {
-        navigate('/');
-      }, 900);
-
+      resetForm();
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Failed to publish post.';
-
-      setErrorMessage(msg);
-
+      setError(
+        err instanceof Error ? err.message : 'Something went wrong.'
+      );
     } finally {
-      setSubmitting(false);
+      setLoading(false);
     }
   };
 
   return (
-    <div className="p-4 pt-safe space-y-5">
-
-      <div className="flex items-center gap-2">
-        <Sparkles className="w-5 h-5 text-rose-600 dark:text-rose-400" />
-        <h1 className="text-xl font-bold">Create Post</h1>
+    <div className="mx-auto w-full max-w-3xl space-y-6 p-4 pb-24">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">
+          Create Post
+        </h1>
+        <p className="mt-1 text-sm text-slate-500">
+          Create content and manage your Facebook Page posts.
+        </p>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 p-1 rounded-xl bg-rose-100/80 dark:bg-zinc-800 text-xs font-semibold">
-
-        {(['text', 'image', 'video'] as const).map((m) => (
+      {message && (
+        <div className="flex items-start gap-2 rounded-xl border border-green-200 bg-green-50 p-3 text-sm text-green-800">
+          <CheckCircle2 size={18} />
+          <span>{message}</span>
           <button
-            key={m}
-            type="button"
-            onClick={() => setPostMode(m)}
-            className={`py-2 rounded-lg capitalize transition ${
-              postMode === m
-                ? 'bg-white dark:bg-zinc-900 text-rose-600 dark:text-rose-400 shadow-xs'
-                : 'text-slate-600 dark:text-zinc-400'
+            onClick={() => setMessage('')}
+            className="ml-auto"
+            aria-label="Dismiss message"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="mb-4 flex flex-wrap gap-2">
+          <button
+            onClick={() => setPostMode('text')}
+            className={`rounded-xl px-4 py-2 text-sm font-semibold ${
+              postMode === 'text'
+                ? 'bg-rose-600 text-white'
+                : 'bg-slate-100 text-slate-700'
             }`}
           >
-            {m === 'image' ? 'Photo' : m} Post
+            Text
           </button>
-        ))}
 
-      </div>
+          <button
+            onClick={() => setPostMode('image')}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold ${
+              postMode === 'image'
+                ? 'bg-rose-600 text-white'
+                : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            <ImageIcon size={16} />
+            Photo
+          </button>
 
-      <form onSubmit={handlePublish} className="space-y-4">
-
-        <div className="bg-white dark:bg-zinc-900 border border-rose-100 dark:border-zinc-800 rounded-2xl p-4 space-y-3">
-
-          <textarea
-            rows={4}
-            placeholder="Write caption..."
-            value={caption}
-            onChange={(e) => setCaption(e.target.value)}
-            className="w-full rounded-xl border border-rose-100 dark:border-zinc-800 bg-rose-50/40 dark:bg-zinc-950 p-3 text-sm outline-none focus:ring-2 focus:ring-rose-500 resize-none"
-          />
-
-          {postMode !== 'text' && (
-            <div className="space-y-2">
-
-              <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-rose-200 dark:border-zinc-700 bg-rose-50/60 dark:bg-zinc-800 text-xs font-semibold cursor-pointer">
-
-                <FolderOpen className="w-4 h-4 text-rose-600" />
-
-                <span>
-                  Select {postMode === 'video' ? 'Video' : 'Photo'} from Android Gallery
-                </span>
-
-                <input
-                  type="file"
-                  accept={postMode === 'video' ? 'video/*' : 'image/*'}
-                  onChange={handleGalleryPick}
-                  className="hidden"
-                />
-
-              </label>
-
-              {postMode === 'image' && (
-                <input
-                  type="url"
-                  placeholder="Or paste HTTPS image URL for Facebook photo post"
-                  value={mediaUrl.startsWith('data:') ? '' : mediaUrl}
-                  onChange={(e) => {
-                    setMediaUrl(e.target.value);
-                    setMediaName('remote-image');
-                  }}
-                  className="w-full rounded-xl border border-rose-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-xs"
-                />
-              )}
-
-            </div>
-          )}
-
-          {mediaUrl && postMode === 'image' && (
-            <img
-              src={mediaUrl}
-              alt={mediaName || 'Selected preview'}
-              className="w-full max-h-56 object-cover rounded-xl border border-rose-100 dark:border-zinc-800"
-            />
-          )}
-
-          {mediaUrl && postMode === 'video' && (
-            <video
-              src={mediaUrl}
-              controls
-              playsInline
-              className="w-full max-h-56 rounded-xl border border-rose-100 dark:border-zinc-800 bg-black"
-            />
-          )}
-
+          <button
+            onClick={() => setPostMode('video')}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold ${
+              postMode === 'video'
+                ? 'bg-rose-600 text-white'
+                : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            <Video size={16} />
+            Video
+          </button>
         </div>
 
-        <div className="bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200/80 dark:border-blue-500/20 rounded-2xl p-4">
+        <label className="mb-2 block text-sm font-semibold text-slate-700">
+          Caption
+        </label>
 
-          <div className="flex items-center justify-between">
+        <textarea
+          value={caption}
+          onChange={(event) => setCaption(event.target.value)}
+          placeholder="What would you like to share?"
+          rows={5}
+          className="w-full resize-y rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-rose-400"
+        />
 
-            <div className="flex items-center gap-2">
-              <Facebook className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              <span className="text-sm font-semibold">
-                Publish to Facebook Page
-              </span>
+        {postMode !== 'text' && (
+          <div className="mt-4 space-y-3">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={postMode === 'image' ? 'image/*' : 'video/*'}
+              onChange={handleFileSelect}
+              className="hidden"
+            />
+
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-rose-300 bg-rose-50 p-5 text-sm font-semibold text-rose-700"
+            >
+              {postMode === 'image' ? (
+                <ImageIcon size={20} />
+              ) : (
+                <Video size={20} />
+              )}
+              Choose {postMode === 'image' ? 'Photo' : 'Video'} from Gallery
+            </button>
+
+            {mediaName && (
+              <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm">
+                <span className="truncate">{mediaName}</span>
+                <button
+                  onClick={() => {
+                    setMediaUrl('');
+                    setMediaName('');
+                    if (fileInputRef.current) {
+                      fileInputRef.current.value = '';
+                    }
+                  }}
+                  className="ml-2 text-red-600"
+                  aria-label="Remove media"
+                >
+                  <Trash2 size={18} />
+                </button>
+              </div>
+            )}
+
+            {mediaUrl && postMode === 'image' && (
+              <img
+                src={mediaUrl}
+                alt="Selected preview"
+                className="max-h-80 w-full rounded-xl object-contain"
+              />
+            )}
+
+            {mediaUrl && postMode === 'video' && (
+              <video
+                src={mediaUrl}
+                controls
+                className="max-h-80 w-full rounded-xl bg-black"
+              />
+            )}
+
+            <div>
+              <label className="mb-2 block text-sm font-semibold text-slate-700">
+                Or use a public image/video URL
+              </label>
+              <input
+                type="url"
+                value={
+                  mediaUrl.startsWith('data:') ? '' : mediaUrl
+                }
+                onChange={(event) => {
+                  setMediaUrl(event.target.value);
+                  setMediaName('');
+                }}
+                placeholder="https://example.com/media"
+                className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-rose-400"
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                Facebook image publishing requires a publicly accessible HTTP/HTTPS image URL.
+              </p>
             </div>
+          </div>
+        )}
 
+        <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 p-4">
+          <label className="flex cursor-pointer items-center gap-3">
             <input
               type="checkbox"
               checked={publishToFb}
-              disabled={connectedPages.length === 0}
-              onChange={(e) => setPublishToFb(e.target.checked)}
-              className="w-4 h-4 accent-blue-600"
+              onChange={(event) => setPublishToFb(event.target.checked)}
+              className="h-4 w-4 accent-blue-600"
             />
-
-          </div>
-
-          {connectedPages.length === 0 ? (
-
-            <p className="mt-2 text-xs text-slate-600 dark:text-zinc-400">
-              No Facebook Page connected yet. Connect one in{' '}
-              <button
-                type="button"
-                onClick={() => navigate('/facebook')}
-                className="text-blue-600 dark:text-blue-400 font-semibold underline"
-              >
-                Facebook Page Manager
-              </button>.
-            </p>
-
-          ) : (
-
-            publishToFb && (
-              <select
-                value={selectedPageId}
-                onChange={(e) => setSelectedPageId(e.target.value)}
-                className="mt-3 w-full rounded-xl border border-blue-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-xs"
-              >
-                {connectedPages.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.id})
-                  </option>
-                ))}
-              </select>
-            )
-
-          )}
-
-        </div>
-
-        {errorMessage && (
-          <div className="p-3 rounded-xl bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs">
-            {errorMessage}
-          </div>
-        )}
-
-        {statusMessage && (
-          <div className="p-3 rounded-xl bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{statusMessage}</span>
-          </div>
-        )}
-
-        <div className="grid grid-cols-2 gap-2.5">
-
-          <button
-            type="button"
-            onClick={handleSaveDraft}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs font-semibold py-3"
-          >
-            <BookmarkPlus className="w-4 h-4" />
-            <span>Save Draft</span>
-          </button>
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 text-white text-xs font-semibold py-3 shadow-md shadow-rose-500/25 disabled:opacity-60"
-          >
-            <Send className="w-4 h-4" />
-            <span>
-              {submitting ? 'Publishing...' : 'Publish'}
+            <Facebook className="text-blue-600" size={20} />
+            <span className="text-sm font-semibold text-slate-800">
+              Publish to Facebook Page
             </span>
-          </button>
+          </label>
 
+          {publishToFb && (
+            <div className="mt-3">
+              <label className="mb-2 block text-sm font-medium text-slate-700">
+                Select Facebook Page
+              </label>
+
+              {pages.length > 0 ? (
+                <select
+                  value={selectedPageId}
+                  onChange={(event) =>
+                    setSelectedPageId(event.target.value)
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-white p-3 text-sm"
+                >
+                  <option value="">Choose a Page</option>
+                  {pages.map((page) => (
+                    <option key={page.id} value={page.id}>
+                      {page.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <p className="text-sm text-red-600">
+                  No Facebook Page connected. Connect a Page first.
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
-      </form>
+        <div className="mt-5 flex flex-wrap gap-3">
+          <button
+            onClick={saveDraft}
+            disabled={loading}
+            className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700"
+          >
+            <BookmarkPlus size={18} />
+            Save Draft
+          </button>
 
-      <div className="space-y-2">
+          <button
+            onClick={handlePublish}
+            disabled={loading}
+            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            <Send size={18} />
+            {loading ? 'Please wait...' : 'Create Post'}
+          </button>
+        </div>
+      </div>
 
-        <h2 className="text-sm font-bold">
-          Saved Local Drafts ({drafts.length})
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h2 className="mb-4 text-lg font-bold text-slate-900">
+          Saved Drafts ({drafts.length})
         </h2>
 
         {drafts.length === 0 ? (
-
-          <p className="text-xs text-slate-400">
-            No drafts saved.
+          <p className="text-sm text-slate-500">
+            No drafts saved yet.
           </p>
-
         ) : (
-
-          drafts.map((d) => (
-            <div
-              key={d.id}
-              className="flex items-center justify-between gap-2 p-3 rounded-xl bg-white dark:bg-zinc-900 border border-rose-100 dark:border-zinc-800"
-            >
-
-              <button
-                type="button"
-                onClick={() => handleLoadDraft(d)}
-                className="text-left min-w-0 flex-1"
+          <div className="space-y-3">
+            {drafts.map((draft) => (
+              <div
+                key={draft.id}
+                className="flex items-center gap-3 rounded-xl border border-slate-100 p-3"
               >
-                <p className="text-xs font-semibold truncate">
-                  {d.caption || d.mediaName || 'Draft'}
-                </p>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-slate-800">
+                    {draft.caption || draft.mediaName || 'Media draft'}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {draft.mediaType || 'Text'} ·{' '}
+                    {new Date(draft.savedAt).toLocaleString()}
+                  </p>
+                </div>
 
-                <p className="text-[11px] text-slate-400">
-                  Saved at {d.savedAt}
-                </p>
-              </button>
+                <button
+                  onClick={() => loadDraft(draft)}
+                  className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
+                >
+                  Open
+                </button>
 
-              <button
-                type="button"
-                onClick={() => handleDeleteDraft(d.id)}
-                aria-label="Delete draft"
-                className="p-1.5 text-slate-400 hover:text-rose-600"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-
-            </div>
-          ))
-
+                <button
+                  onClick={() => deleteDraft(draft.id)}
+                  className="rounded-lg p-2 text-red-600"
+                  aria-label="Delete draft"
+                >
+                  <Trash2 size={17} />
+                </button>
+              </div>
+            ))}
+          </div>
         )}
-
       </div>
-
     </div>
   );
 }
