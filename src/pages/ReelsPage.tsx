@@ -79,23 +79,15 @@ export default function ReelsPage() {
   const displayCaption = currentReel.caption.trim() || 'No caption provided.';
   const displayAudioTitle = currentReel.audioTitle.trim() || 'Original Audio';
   const displayVideoUrl = currentReel.videoUrl.trim();
-  const displayPosterUrl = currentReel.videoPosterUrl?.trim() || undefined;
-  const gradientStyle = currentReel.accentGradient?.trim()
-    ? { background: currentReel.accentGradient }
-    : undefined;
 
   return (
     <div className="space-y-3 pb-24">
       <div className="mx-auto w-full max-w-md">
-        <div
-          style={gradientStyle}
-          className="relative aspect-[9/16] max-h-[680px] w-full overflow-hidden rounded-2xl border border-rose-100/80 bg-zinc-950 text-white shadow-sm dark:border-zinc-800"
-        >
+        <div className="relative aspect-[9/16] max-h-[680px] w-full overflow-hidden rounded-2xl border border-rose-100/80 bg-zinc-950 text-white shadow-sm dark:border-zinc-800">
           {displayVideoUrl ? (
             <video
               key={currentReel.id}
               src={displayVideoUrl}
-              poster={displayPosterUrl}
               controls
               playsInline
               preload="metadata"
