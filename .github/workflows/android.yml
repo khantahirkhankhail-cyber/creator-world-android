@@ -1,4 +1,4 @@
-name: Build Creator World Debug APK
+name: Build Creator World APK with Diagnostics
 
 on:
   push:
@@ -29,10 +29,10 @@ jobs:
       - name: Install Dependencies
         run: npm install
 
-      - name: Typecheck & Build Vite
+      - name: Typecheck and Build Vite
         run: npm run build
 
-      - name: Add Android Platform if Missing
+      - name: Add Android Platform
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
@@ -47,8 +47,50 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
+      - name: APK Compatibility Diagnostics
+        run: |
+          APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK not found"
+            exit 1
+          fi
+
+          echo "================================"
+          echo "CREATOR WORLD APK REPORT"
+          echo "================================"
+
+          echo "APK FILE: $APK"
+
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+
+          echo ""
+          echo "ANDROID MIN SDK AND TARGET SDK"
+
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -E "sdkVersion:|targetSdkVersion:"
+
+          echo ""
+          echo "CPU ARCHITECTURE (ABI)"
+
+          unzip -Z1 "$APK" | grep "^lib/" | cut -d/ -f2 | sort -u || true
+
+          echo ""
+          echo "APK SIGNATURE VERIFICATION"
+
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+
+          echo ""
+          echo "APK SIZE"
+
+          ls -lh "$APK"
+
+          echo ""
+          echo "DIAGNOSTICS COMPLETED"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: CreatorWorld-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
