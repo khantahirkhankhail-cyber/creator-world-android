@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { UserProfile } from './types';
 import { storageService } from './services/storageService';
 import { useTheme } from './hooks/useTheme';
@@ -43,7 +43,7 @@ export default function App() {
   }
 
   return (
-    <BrowserRouter>
+    <HashRouter>
       <div className="min-h-screen bg-rose-50/50 dark:bg-zinc-950 text-slate-900 dark:text-slate-100 transition-colors">
         <div className="mx-auto max-w-lg min-h-screen bg-white/85 dark:bg-zinc-900/95 shadow-xl shadow-rose-950/5 border-x border-rose-100/80 dark:border-zinc-800 pb-24">
           <Routes>
@@ -78,6 +78,6 @@ export default function App() {
         </div>
         <BottomNav />
       </div>
-    </BrowserRouter>
+    </HashRouter>
   );
 }
