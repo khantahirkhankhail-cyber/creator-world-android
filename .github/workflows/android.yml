@@ -47,6 +47,14 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
+      - name: Inspect Manifest and Gradle
+        run: |
+          echo "=== AndroidManifest.xml ==="
+          cat android/app/src/main/AndroidManifest.xml
+          echo ""
+          echo "=== android/app/build.gradle ==="
+          cat android/app/build.gradle
+
       - name: APK Compatibility Diagnostics
         run: |
           APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
