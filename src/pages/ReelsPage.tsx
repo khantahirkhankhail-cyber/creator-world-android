@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -6,198 +6,543 @@ import {
   Heart,
   Music2,
   Play,
-  Sparkles,
+  Trash2,
+  Upload,
+  Video,
 } from 'lucide-react';
+
 import type { ReelItem } from '../types';
 import { storageService } from '../services/storageService';
 
+const DB_NAME = 'CreatorWorldReelFiles';
+const STORE_NAME = 'videos';
+const BLOB_PREFIX = 'cw-reel-blob:';
+
+function openReelDB(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+
+    request.onupgradeneeded = () => {
+      const db = request.result;
+
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME);
+      }
+    };
+
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function saveVideoBlob(id: string, blob: Blob): Promise<void> {
+  const db = await openReelDB();
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE_NAME, 'readwrite');
+    transaction.objectStore(STORE_NAME).put(blob, id);
+
+    transaction.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+
+    transaction.onerror = () => {
+      db.close();
+      reject(transaction.error);
+    };
+  });
+}
+
+async function getVideoBlob(id: string): Promise<Blob | undefined> {
+  const db = await openReelDB();
+
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(STORE_NAME, 'readonly')
+      .objectStore(STORE_NAME)
+      .get(id);
+
+    request.onsuccess = () => {
+      db.close();
+      resolve(request.result as Blob | undefined);
+    };
+
+    request.onerror = () => {
+      db.close();
+      reject(request.error);
+    };
+  });
+}
+
+async function deleteVideoBlob(id: string): Promise<void> {
+  const db = await openReelDB();
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE_NAME, 'readwrite');
+    transaction.objectStore(STORE_NAME).delete(id);
+
+    transaction.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+
+    transaction.onerror = () => {
+      db.close();
+      reject(transaction.error);
+    };
+  });
+}
+
+function makeId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `reel-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 export default function ReelsPage() {
-  const [reels, setReels] = useState<ReelItem[]>(() => storageService.getReels());
-  const [activeIndex, setActiveIndex] = useState<number>(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const objectUrls = useRef<string[]>([]);
+
+  const [reels, setReels] = useState<ReelItem[]>(() =>
+    storageService.getReels()
+  );
+
+  const [videoSources, setVideoSources] = useState<Record<string, string>>({});
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const [caption, setCaption] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    const loadedReels = storageService.getReels();
-    setReels(loadedReels);
-    setActiveIndex((prev) => {
-      if (loadedReels.length === 0) return 0;
-      return prev >= loadedReels.length ? 0 : prev;
-    });
+    let cancelled = false;
+
+    async function loadVideos() {
+      const loaded = storageService.getReels();
+      setReels(loaded);
+
+      const sources: Record<string, string> = {};
+
+      for (const reel of loaded) {
+        if (!reel.videoUrl.startsWith(BLOB_PREFIX)) continue;
+
+        try {
+          const id = reel.videoUrl.slice(BLOB_PREFIX.length);
+          const blob = await getVideoBlob(id);
+
+          if (blob) {
+            const url = URL.createObjectURL(blob);
+            objectUrls.current.push(url);
+            sources[reel.id] = url;
+          }
+        } catch {
+          // A missing local video is shown as unavailable.
+        }
+      }
+
+      if (!cancelled) {
+        setVideoSources(sources);
+      } else {
+        Object.values(sources).forEach(URL.revokeObjectURL);
+      }
+    }
+
+    loadVideos();
+
+    return () => {
+      cancelled = true;
+      objectUrls.current.forEach(URL.revokeObjectURL);
+      objectUrls.current = [];
+    };
   }, []);
 
+  useEffect(() => {
+    if (!selectedFile) {
+      setPreviewUrl('');
+      return;
+    }
+
+    const url = URL.createObjectURL(selectedFile);
+    setPreviewUrl(url);
+
+    return () => URL.revokeObjectURL(url);
+  }, [selectedFile]);
+
+  const handleFileSelect = (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+
+    setError('');
+    setMessage('');
+
+    if (!file) return;
+
+    if (!file.type.startsWith('video/')) {
+      setError('براہِ کرم ویڈیو فائل منتخب کریں۔');
+      event.target.value = '';
+      return;
+    }
+
+    const maxSize = 100 * 1024 * 1024;
+
+    if (file.size > maxSize) {
+      setError('ویڈیو کا سائز 100 MB سے کم ہونا چاہیے۔');
+      event.target.value = '';
+      return;
+    }
+
+    setSelectedFile(file);
+  };
+
+  const handleSaveReel = async () => {
+    if (!selectedFile) {
+      setError('پہلے موبائل گیلری سے ویڈیو منتخب کریں۔');
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    setMessage('');
+
+    const id = makeId();
+
+    try {
+      await saveVideoBlob(id, selectedFile);
+
+      const user = storageService.getUser();
+
+      const newReel: ReelItem = {
+        id,
+        authorName: user?.name || 'Creator',
+        authorUsername: user?.username || 'creator',
+        authorAvatar: user?.avatarUrl || '',
+        isDemo: false,
+        caption: caption.trim(),
+        audioTitle: 'Original Audio',
+        videoUrl: `${BLOB_PREFIX}${id}`,
+        likes: 0,
+        likedByMe: false,
+        createdAt: new Date().toISOString(),
+      };
+
+      const updated = [
+        newReel,
+        ...storageService.getReels(),
+      ];
+
+      storageService.saveReels(updated);
+      setReels(updated);
+
+      const url = URL.createObjectURL(selectedFile);
+      objectUrls.current.push(url);
+
+      setVideoSources((previous) => ({
+        ...previous,
+        [id]: url,
+      }));
+
+      setActiveIndex(0);
+      setCaption('');
+      setSelectedFile(null);
+
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+
+      setMessage('آپ کی ویڈیو موبائل میں محفوظ ہو گئی ہے۔');
+    } catch {
+      setError(
+        'ویڈیو محفوظ نہیں ہو سکی۔ موبائل کی اسٹوریج یا اجازت چیک کریں۔'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleToggleLike = (reelId: string) => {
-    setReels((prevReels) => {
-      const updatedReels = prevReels.map((item) => {
+    setReels((previous) => {
+      const updated = previous.map((item) => {
         if (item.id !== reelId) return item;
-        const nextLiked = !item.likedByMe;
-        const nextLikes = nextLiked
-          ? item.likes + 1
-          : Math.max(0, item.likes - 1);
+
+        const liked = !item.likedByMe;
+
         return {
           ...item,
-          likedByMe: nextLiked,
-          likes: nextLikes,
+          likedByMe: liked,
+          likes: liked
+            ? item.likes + 1
+            : Math.max(0, item.likes - 1),
         };
       });
-      storageService.saveReels(updatedReels);
-      return updatedReels;
+
+      storageService.saveReels(updated);
+      return updated;
     });
+  };
+
+  const handleDeleteReel = async (reel: ReelItem) => {
+    if (reel.isDemo) {
+      setError('Demo Reel کو حذف کرنے کی اجازت نہیں ہے۔');
+      return;
+    }
+
+    const confirmed = window.confirm(
+      'کیا آپ واقعی یہ Reel حذف کرنا چاہتے ہیں؟'
+    );
+
+    if (!confirmed) return;
+
+    try {
+      if (reel.videoUrl.startsWith(BLOB_PREFIX)) {
+        const id = reel.videoUrl.slice(BLOB_PREFIX.length);
+        await deleteVideoBlob(id);
+      }
+
+      const updated = reels.filter((item) => item.id !== reel.id);
+
+      storageService.saveReels(updated);
+      setReels(updated);
+
+      const url = videoSources[reel.id];
+
+      if (url) {
+        URL.revokeObjectURL(url);
+        objectUrls.current = objectUrls.current.filter(
+          (item) => item !== url
+        );
+      }
+
+      setVideoSources((previous) => {
+        const next = { ...previous };
+        delete next[reel.id];
+        return next;
+      });
+
+      setActiveIndex(0);
+      setMessage('Reel حذف ہو گئی ہے۔');
+      setError('');
+    } catch {
+      setError('Reel حذف نہیں ہو سکی۔ دوبارہ کوشش کریں۔');
+    }
   };
 
   const handlePrevious = () => {
     if (reels.length <= 1) return;
-    setActiveIndex((prev) => (prev > 0 ? prev - 1 : reels.length - 1));
+
+    setActiveIndex((previous) =>
+      previous > 0 ? previous - 1 : reels.length - 1
+    );
   };
 
   const handleNext = () => {
     if (reels.length <= 1) return;
-    setActiveIndex((prev) => (prev < reels.length - 1 ? prev + 1 : 0));
+
+    setActiveIndex((previous) =>
+      previous < reels.length - 1 ? previous + 1 : 0
+    );
   };
 
-  if (reels.length === 0) {
-    return (
-      <div className="pb-24">
-        <div className="mx-auto flex aspect-[9/16] max-h-[680px] w-full max-w-md flex-col items-center justify-center rounded-2xl border border-rose-100 bg-white p-6 text-center shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
-          <div className="mb-3 rounded-full bg-rose-50 p-3.5 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400">
-            <Clapperboard className="h-7 w-7" />
-          </div>
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            No Reels Available
-          </h2>
-          <p className="mt-1.5 max-w-xs text-xs text-slate-500 dark:text-zinc-400">
-            Reels loaded from local storage will appear here in a vertical viewer.
-          </p>
-        </div>
-      </div>
-    );
-  }
+  const safeIndex =
+    activeIndex >= 0 && activeIndex < reels.length ? activeIndex : 0;
 
-  const safeIndex = activeIndex >= 0 && activeIndex < reels.length ? activeIndex : 0;
   const currentReel = reels[safeIndex];
-  const displayAuthorName = currentReel.authorName.trim() || 'Creator';
-  const displayUsername = currentReel.authorUsername.trim() || 'creator';
-  const displayAvatar = currentReel.authorAvatar.trim();
-  const displayCaption = currentReel.caption.trim() || 'No caption provided.';
-  const displayAudioTitle = currentReel.audioTitle.trim() || 'Original Audio';
-  const displayVideoUrl = currentReel.videoUrl.trim();
 
   return (
-    <div className="space-y-3 pb-24">
-      <div className="mx-auto w-full max-w-md">
-        <div className="relative aspect-[9/16] max-h-[680px] w-full overflow-hidden rounded-2xl border border-rose-100/80 bg-zinc-950 text-white shadow-sm dark:border-zinc-800">
-          {displayVideoUrl ? (
-            <video
-              key={currentReel.id}
-              src={displayVideoUrl}
-              controls
-              playsInline
-              preload="metadata"
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-b from-rose-950/60 via-zinc-950 to-zinc-950 p-6 text-center">
-              <div className="mb-3 rounded-full bg-white/10 p-4">
-                <Play className="h-7 w-7 fill-white text-white" />
-              </div>
-              <p className="text-sm font-semibold text-white">Video Unavailable</p>
-              <p className="mt-1 text-xs text-zinc-300">
-                No video source was found for this reel.
-              </p>
-            </div>
-          )}
+    <div className="p-4 pt-safe pb-safe space-y-5">
 
-          <div className="pointer-events-none absolute top-3 left-3 right-3 flex items-center justify-between">
-            <span className="rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs">
-              {safeIndex + 1} / {reels.length}
-            </span>
+      <div className="flex items-center gap-2">
+        <Clapperboard className="w-6 h-6 text-rose-600" />
+        <h1 className="text-xl font-bold">Creator Reels</h1>
+      </div>
 
-            {currentReel.isDemo && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1 text-[10px] font-bold text-amber-200 backdrop-blur-xs">
-                <Sparkles className="h-3 w-3" />
-                <span>DEMO</span>
-              </span>
+      <div className="rounded-2xl border border-rose-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
+
+        <div className="flex items-center gap-2">
+          <Upload className="w-5 h-5 text-rose-600" />
+          <h2 className="font-bold">Upload New Reel</h2>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="video/*"
+          onChange={handleFileSelect}
+          className="hidden"
+        />
+
+        <button
+          onClick={() => fileInputRef.current?.click()}
+          className="w-full rounded-xl border-2 border-dashed border-rose-300 dark:border-zinc-700 p-4 text-sm font-semibold flex items-center justify-center gap-2"
+        >
+          <Video className="w-5 h-5 text-rose-600" />
+          Choose Video From Gallery
+        </button>
+
+        {selectedFile && (
+          <div className="space-y-2">
+            <p className="text-xs text-slate-500">
+              {selectedFile.name} •{' '}
+              {(selectedFile.size / (1024 * 1024)).toFixed(1)} MB
+            </p>
+
+            {previewUrl && (
+              <video
+                src={previewUrl}
+                controls
+                playsInline
+                className="w-full max-h-[420px] rounded-xl bg-black object-contain"
+              />
+            )}
+          </div>
+        )}
+
+        <textarea
+          value={caption}
+          onChange={(event) => setCaption(event.target.value)}
+          placeholder="Write Reel caption and #hashtags..."
+          rows={3}
+          className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-transparent p-3 text-sm outline-none"
+        />
+
+        <button
+          onClick={handleSaveReel}
+          disabled={!selectedFile || saving}
+          className="w-full rounded-xl bg-rose-600 text-white p-3 font-bold disabled:opacity-50"
+        >
+          {saving ? 'Saving...' : 'Save Reel To My Library'}
+        </button>
+
+        <p className="text-[11px] text-slate-500">
+          ویڈیو اس موبائل میں محفوظ ہوگی۔ یہ خودکار Facebook یا Instagram پر
+          شائع نہیں ہوگی۔
+        </p>
+
+        {message && (
+          <p className="text-xs text-green-600">{message}</p>
+        )}
+
+        {error && (
+          <p className="text-xs text-red-500">{error}</p>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between">
+        <h2 className="font-bold">My Reels Library</h2>
+        <span className="text-xs text-slate-500">
+          {reels.length} Reels
+        </span>
+      </div>
+
+      {reels.length === 0 ? (
+        <div className="rounded-2xl bg-white dark:bg-zinc-900 p-8 text-center space-y-2">
+          <Clapperboard className="w-10 h-10 mx-auto text-rose-500" />
+          <h2 className="font-bold">No Reels Available</h2>
+          <p className="text-xs text-slate-500">
+            اپنی پہلی ویڈیو گیلری سے اپلوڈ کریں۔
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="relative overflow-hidden rounded-2xl bg-black">
+
+            {currentReel && (
+              <>
+                {videoSources[currentReel.id] ||
+                !currentReel.videoUrl.startsWith(BLOB_PREFIX) ? (
+                  <video
+                    key={currentReel.id}
+                    src={
+                      videoSources[currentReel.id] ||
+                      currentReel.videoUrl
+                    }
+                    controls
+                    playsInline
+                    className="w-full aspect-[9/16] max-h-[650px] object-contain"
+                  />
+                ) : (
+                  <div className="aspect-[9/16] flex flex-col items-center justify-center text-white p-5 text-center">
+                    <Video className="w-10 h-10 mb-3" />
+                    <p className="text-sm">
+                      اس Reel کی ویڈیو فائل دستیاب نہیں ہے۔
+                    </p>
+                  </div>
+                )}
+
+                <div className="absolute top-3 left-3 right-3 flex justify-between">
+                  <span className="rounded-full bg-black/60 text-white text-xs px-3 py-1">
+                    {safeIndex + 1} / {reels.length}
+                  </span>
+
+                  {!currentReel.isDemo && (
+                    <button
+                      onClick={() => handleDeleteReel(currentReel)}
+                      className="rounded-full bg-red-600 p-2 text-white"
+                      aria-label="Delete Reel"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="absolute bottom-4 left-3 right-3 text-white space-y-2 pointer-events-none">
+                  <p className="font-bold text-sm">
+                    {currentReel.authorName}
+                  </p>
+
+                  <p className="text-xs">
+                    {currentReel.caption || 'No caption provided.'}
+                  </p>
+
+                  <p className="text-xs flex items-center gap-1">
+                    <Music2 className="w-3 h-3" />
+                    {currentReel.audioTitle}
+                  </p>
+                </div>
+
+                <button
+                  onClick={handleToggleLike.bind(null, currentReel.id)}
+                  className="absolute right-3 bottom-28 rounded-full bg-black/60 p-3 text-white"
+                >
+                  <Heart
+                    className={`w-6 h-6 ${
+                      currentReel.likedByMe ? 'fill-rose-500 text-rose-500' : ''
+                    }`}
+                  />
+                </button>
+              </>
             )}
           </div>
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent p-4 pt-16">
-            <div className="flex items-end justify-between gap-3">
-              <div className="min-w-0 flex-1 space-y-2">
-                <div className="flex items-center gap-2.5">
-                  {displayAvatar ? (
-                    <img
-                      src={displayAvatar}
-                      alt={displayAuthorName}
-                      className="h-9 w-9 shrink-0 rounded-full object-cover ring-2 ring-white/40"
-                    />
-                  ) : (
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-600 text-xs font-bold text-white ring-2 ring-white/30">
-                      {displayAuthorName.charAt(0).toUpperCase()}
-                    </div>
-                  )}
+          <div className="flex items-center justify-between gap-3">
+            <button
+              onClick={handlePrevious}
+              disabled={reels.length <= 1}
+              className="flex-1 rounded-xl bg-white dark:bg-zinc-900 border border-rose-100 dark:border-zinc-800 p-3 disabled:opacity-40"
+            >
+              <ChevronUp className="mx-auto" />
+              Previous
+            </button>
 
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-bold text-white">
-                      {displayAuthorName}
-                    </p>
-                    <p className="truncate text-[11px] text-zinc-300">
-                      @{displayUsername.replace(/^@+/, '')}
-                    </p>
-                  </div>
-                </div>
-
-                <p className="line-clamp-3 text-xs leading-relaxed text-zinc-100">
-                  {displayCaption}
-                </p>
-
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-200">
-                  <Music2 className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                  <span className="truncate">{displayAudioTitle}</span>
-                </div>
-              </div>
-
-              <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={handlePrevious}
-                  disabled={reels.length <= 1}
-                  aria-label="Previous reel"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-xs transition hover:bg-black/75 disabled:opacity-35"
-                >
-                  <ChevronUp className="h-5 w-5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleNext}
-                  disabled={reels.length <= 1}
-                  aria-label="Next reel"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-xs transition hover:bg-black/75 disabled:opacity-35"
-                >
-                  <ChevronDown className="h-5 w-5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleToggleLike(currentReel.id)}
-                  aria-label={currentReel.likedByMe ? 'Unlike reel' : 'Like reel'}
-                  aria-pressed={currentReel.likedByMe}
-                  className="flex flex-col items-center gap-0.5 rounded-xl bg-black/55 px-2.5 py-2 text-white backdrop-blur-xs transition hover:bg-black/75"
-                >
-                  <Heart
-                    className={`h-5 w-5 ${
-                      currentReel.likedByMe
-                        ? 'fill-rose-500 text-rose-500'
-                        : 'text-white'
-                    }`}
-                  />
-                  <span className="text-[11px] font-semibold">
-                    {currentReel.likes}
-                  </span>
-                </button>
-              </div>
-            </div>
+            <button
+              onClick={handleNext}
+              disabled={reels.length <= 1}
+              className="flex-1 rounded-xl bg-white dark:bg-zinc-900 border border-rose-100 dark:border-zinc-800 p-3 disabled:opacity-40"
+            >
+              <ChevronDown className="mx-auto" />
+              Next
+            </button>
           </div>
-        </div>
-      </div>
+
+          <p className="text-center text-xs text-slate-500">
+            {currentReel?.likes || 0} Likes
+            {currentReel?.isDemo ? ' • Demo Reel' : ' • Saved Reel'}
+          </p>
+        </>
+      )}
     </div>
   );
 }
