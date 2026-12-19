@@ -57,6 +57,7 @@ export interface ReelItem {
   videoUrl: string;
   likes: number;
   likedByMe: boolean;
+  createdAt?: string;
 }
 
 export interface ChatMessage {
