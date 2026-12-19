@@ -20,6 +20,8 @@ export default function FacebookManagerPage() {
   const [selectedPageId, setSelectedPageId] = useState(() => pages[0]?.id || '');
   const [message, setMessage] = useState('');
   const [imageUrl, setImageUrl] = useState('');
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState('');
   const [loading, setLoading] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,8 +80,8 @@ export default function FacebookManagerPage() {
       setError('Select a connected Facebook Page first.');
       return;
     }
-    if (!message.trim() && !imageUrl.trim()) {
-      setError('Enter post text or an HTTP/HTTPS image URL.');
+    if (!message.trim() && !imageUrl.trim() && !imageFile) {
+      setError('Enter post text, choose an image, or provide an image URL.');
       return;
     }
 
@@ -87,13 +89,20 @@ export default function FacebookManagerPage() {
     setError(null);
     setStatus(null);
 
-    const res = await metaGraphService.publishToPage({
-      pageId: selectedPage.id,
-      pageAccessToken: selectedPage.accessToken,
-      message: message.trim() || 'Posted from Creator World',
-      mediaUrl: imageUrl.trim() || undefined,
-      mediaType: imageUrl.trim() ? 'image' : undefined,
-    });
+    const res = imageFile
+      ? await metaGraphService.publishImageFileToPage({
+          pageId: selectedPage.id,
+          pageAccessToken: selectedPage.accessToken,
+          message: message.trim(),
+          imageFile,
+        })
+      : await metaGraphService.publishToPage({
+          pageId: selectedPage.id,
+          pageAccessToken: selectedPage.accessToken,
+          message: message.trim() || 'Posted from Creator World',
+          mediaUrl: imageUrl.trim() || undefined,
+          mediaType: imageUrl.trim() ? 'image' : undefined,
+        });
 
     setPublishing(false);
     if (!res.success) {
@@ -103,6 +112,8 @@ export default function FacebookManagerPage() {
 
     setMessage('');
     setImageUrl('');
+    setImageFile(null);
+    setImagePreview('');
     setStatus(`Published to ${selectedPage.name} (ID: ${res.postId || 'returned'}).`);
   };
 
@@ -231,11 +242,27 @@ export default function FacebookManagerPage() {
             className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 p-3 text-xs resize-none"
           />
 
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold">Choose photo from phone gallery</label>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => {
+                const file = e.target.files?.[0] || null;
+                setImageFile(file);
+                setImageUrl('');
+                setImagePreview(file ? URL.createObjectURL(file) : '');
+              }}
+              className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-xs"
+            />
+            {imagePreview && <img src={imagePreview} alt="Selected upload preview" className="max-h-56 rounded-xl object-contain" />}
+            <p className="text-[11px] text-slate-500">Image upload uses the selected original file (maximum 10 MB). Meta permissions and Page token must allow photo publishing.</p>
+          </div>
           <input
             type="url"
-            placeholder="Optional photo URL (https://...)"
+            placeholder="Or enter an online photo URL (https://...)"
             value={imageUrl}
-            onChange={(e) => setImageUrl(e.target.value)}
+            onChange={(e) => { setImageUrl(e.target.value); if (e.target.value) { setImageFile(null); setImagePreview(''); } }}
             className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-xs"
           />
 
