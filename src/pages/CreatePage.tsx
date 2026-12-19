@@ -13,6 +13,7 @@ import {
 import { PostDraft, PostItem, UserProfile } from '../types';
 import { storageService } from '../services/storageService';
 import { metaGraphService } from '../services/metaGraphService';
+import { contentSafetyService } from '../services/contentSafetyService';
 import { readFileAsDataUrl } from '../utils/formatters';
 
 interface CreatePageProps {
@@ -28,10 +29,13 @@ export default function CreatePage({ user }: CreatePageProps) {
   const [caption, setCaption] = useState('');
   const [mediaUrl, setMediaUrl] = useState('');
   const [mediaName, setMediaName] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+
   const [publishToFb, setPublishToFb] = useState(false);
   const [selectedPageId, setSelectedPageId] = useState('');
 
   const [pages] = useState(() => storageService.getFacebookPages());
+
   const [drafts, setDrafts] = useState<PostDraft[]>(() =>
     storageService.getDrafts()
   );
@@ -45,15 +49,19 @@ export default function CreatePage({ user }: CreatePageProps) {
     setCaption('');
     setMediaUrl('');
     setMediaName('');
+    setSelectedFile(null);
+
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   };
 
+  // Select image or video
   const handleFileSelect = async (
     event: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = event.target.files?.[0];
+
     if (!file) return;
 
     setError('');
@@ -64,11 +72,21 @@ export default function CreatePage({ user }: CreatePageProps) {
 
     if (!isImage && !isVideo) {
       setError('Please select an image or video file.');
+      event.target.value = '';
       return;
     }
 
     if (file.size > 50 * 1024 * 1024) {
       setError('File size must be less than 50 MB.');
+      event.target.value = '';
+      return;
+    }
+
+    const safetyResult = contentSafetyService.checkMedia(file);
+
+    if (safetyResult.status === 'blocked') {
+      setError(safetyResult.message);
+      event.target.value = '';
       return;
     }
 
@@ -77,18 +95,34 @@ export default function CreatePage({ user }: CreatePageProps) {
 
       setMediaUrl(dataUrl);
       setMediaName(file.name);
+      setSelectedFile(file);
       setPostMode(isImage ? 'image' : 'video');
+
+      if (safetyResult.status === 'review_required') {
+        setMessage(
+          'Media selected. Visual safety verification is still required before publishing.'
+        );
+      }
     } catch {
       setError('Could not read this file. Please try another file.');
+      event.target.value = '';
     }
   };
 
+  // Save draft locally
   const saveDraft = () => {
     setError('');
     setMessage('');
 
     if (!caption.trim() && !mediaUrl) {
       setError('Please write something or select a media file.');
+      return;
+    }
+
+    const textSafety = contentSafetyService.checkText(caption);
+
+    if (textSafety.status === 'blocked') {
+      setError(textSafety.message);
       return;
     }
 
@@ -102,28 +136,37 @@ export default function CreatePage({ user }: CreatePageProps) {
     };
 
     const updated = [draft, ...storageService.getDrafts()];
+
     storageService.saveDrafts(updated);
     setDrafts(updated);
 
-    setMessage('Draft saved on this device.');
+    setMessage('Draft saved on this device. It has not been published.');
   };
 
+  // Load draft
   const loadDraft = (draft: PostDraft) => {
     setCaption(draft.caption);
     setMediaUrl(draft.mediaUrl || '');
     setMediaName(draft.mediaName || '');
     setPostMode(draft.mediaType || 'text');
-    setMessage('Draft loaded.');
+    setSelectedFile(null);
+
+    setMessage('Draft loaded. Media requires safety verification before publishing.');
     setError('');
   };
 
+  // Delete draft
   const deleteDraft = (id: string) => {
     const updated = drafts.filter((draft) => draft.id !== id);
+
     storageService.saveDrafts(updated);
     setDrafts(updated);
+
     setMessage('Draft deleted.');
+    setError('');
   };
 
+  // Publish post
   const handlePublish = async () => {
     setError('');
     setMessage('');
@@ -133,26 +176,24 @@ export default function CreatePage({ user }: CreatePageProps) {
       return;
     }
 
+    // Check text safety
+    const textSafety = contentSafetyService.checkText(caption);
+
+    if (textSafety.status === 'blocked') {
+      setError(textSafety.message);
+      return;
+    }
+
+    // Block media until visual moderation is implemented
+    if (mediaUrl || selectedFile) {
+      setError(
+        'تصویر یا ویڈیو ابھی بصری جانچ سے منظور نہیں ہوئی۔ Family-Friendly منظوری کے بغیر اسے Publish نہیں کیا جا سکتا۔'
+      );
+      return;
+    }
+
     if (publishToFb && !selectedPageId) {
       setError('Please select a Facebook Page first.');
-      return;
-    }
-
-    if (publishToFb && postMode === 'video') {
-      setError(
-        'Video publishing is not enabled in the current Meta service. Your video can be saved locally as a post.'
-      );
-      return;
-    }
-
-    if (
-      publishToFb &&
-      postMode === 'image' &&
-      mediaUrl.startsWith('data:')
-    ) {
-      setError(
-        'A gallery image is saved locally, but this version cannot upload it directly to Facebook. Use a public HTTPS image URL instead.'
-      );
       return;
     }
 
@@ -162,25 +203,23 @@ export default function CreatePage({ user }: CreatePageProps) {
       let facebookPostId: string | undefined;
 
       if (publishToFb) {
-        const page = pages.find((item) => item.id === selectedPageId);
+        const page = pages.find(
+          (item) => item.id === selectedPageId
+        );
 
         if (!page) {
           setError('Selected Facebook Page was not found.');
-          setLoading(false);
           return;
         }
 
         const result = await metaGraphService.publishToPage({
           pageId: page.id,
           pageAccessToken: page.accessToken,
-          message: caption.trim() || mediaName || 'Post from Creator World',
-          mediaUrl: mediaUrl || undefined,
-          mediaType: postMode === 'text' ? undefined : postMode,
+          message: caption.trim(),
         });
 
         if (!result.success) {
           setError(result.error || 'Facebook publishing failed.');
-          setLoading(false);
           return;
         }
 
@@ -194,9 +233,6 @@ export default function CreatePage({ user }: CreatePageProps) {
         authorUsername: user.username,
         authorAvatar: user.avatarUrl,
         caption: caption.trim(),
-        mediaUrl: mediaUrl || undefined,
-        mediaName: mediaName || undefined,
-        mediaType: postMode === 'text' ? undefined : postMode,
         likes: 0,
         likedByMe: false,
         comments: [],
@@ -210,13 +246,15 @@ export default function CreatePage({ user }: CreatePageProps) {
       setMessage(
         publishToFb
           ? 'Successfully published to Facebook and saved locally.'
-          : 'Post saved locally on this device. It was not published to Facebook.'
+          : 'Text post saved locally. It was not published to Facebook.'
       );
 
       resetForm();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Something went wrong.'
+        err instanceof Error
+          ? err.message
+          : 'Something went wrong.'
       );
     } finally {
       setLoading(false);
@@ -225,19 +263,23 @@ export default function CreatePage({ user }: CreatePageProps) {
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6 p-4 pb-24">
+
       <div>
         <h1 className="text-2xl font-bold text-slate-900">
           Create Post
         </h1>
+
         <p className="mt-1 text-sm text-slate-500">
-          Create content and manage your Facebook Page posts.
+          Create family-friendly content and manage Facebook Page posts.
         </p>
       </div>
 
       {message && (
         <div className="flex items-start gap-2 rounded-xl border border-green-200 bg-green-50 p-3 text-sm text-green-800">
           <CheckCircle2 size={18} />
+
           <span>{message}</span>
+
           <button
             onClick={() => setMessage('')}
             className="ml-auto"
@@ -255,7 +297,9 @@ export default function CreatePage({ user }: CreatePageProps) {
       )}
 
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+
         <div className="mb-4 flex flex-wrap gap-2">
+
           <button
             onClick={() => setPostMode('text')}
             className={`rounded-xl px-4 py-2 text-sm font-semibold ${
@@ -290,6 +334,7 @@ export default function CreatePage({ user }: CreatePageProps) {
             <Video size={16} />
             Video
           </button>
+
         </div>
 
         <label className="mb-2 block text-sm font-semibold text-slate-700">
@@ -306,6 +351,7 @@ export default function CreatePage({ user }: CreatePageProps) {
 
         {postMode !== 'text' && (
           <div className="mt-4 space-y-3">
+
             <input
               ref={fileInputRef}
               type="file"
@@ -323,16 +369,23 @@ export default function CreatePage({ user }: CreatePageProps) {
               ) : (
                 <Video size={20} />
               )}
+
               Choose {postMode === 'image' ? 'Photo' : 'Video'} from Gallery
             </button>
 
             {mediaName && (
               <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3 text-sm">
-                <span className="truncate">{mediaName}</span>
+
+                <span className="truncate">
+                  {mediaName}
+                </span>
+
                 <button
                   onClick={() => {
                     setMediaUrl('');
                     setMediaName('');
+                    setSelectedFile(null);
+
                     if (fileInputRef.current) {
                       fileInputRef.current.value = '';
                     }
@@ -342,6 +395,7 @@ export default function CreatePage({ user }: CreatePageProps) {
                 >
                   <Trash2 size={18} />
                 </button>
+
               </div>
             )}
 
@@ -365,41 +419,49 @@ export default function CreatePage({ user }: CreatePageProps) {
               <label className="mb-2 block text-sm font-semibold text-slate-700">
                 Or use a public image/video URL
               </label>
+
               <input
                 type="url"
-                value={
-                  mediaUrl.startsWith('data:') ? '' : mediaUrl
-                }
+                value={mediaUrl.startsWith('data:') ? '' : mediaUrl}
                 onChange={(event) => {
                   setMediaUrl(event.target.value);
                   setMediaName('');
+                  setSelectedFile(null);
                 }}
                 placeholder="https://example.com/media"
                 className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-rose-400"
               />
+
               <p className="mt-1 text-xs text-slate-500">
-                Facebook image publishing requires a publicly accessible HTTP/HTTPS image URL.
+                External media also requires safety verification before publishing.
               </p>
             </div>
+
           </div>
         )}
 
         <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 p-4">
+
           <label className="flex cursor-pointer items-center gap-3">
+
             <input
               type="checkbox"
               checked={publishToFb}
               onChange={(event) => setPublishToFb(event.target.checked)}
               className="h-4 w-4 accent-blue-600"
             />
+
             <Facebook className="text-blue-600" size={20} />
+
             <span className="text-sm font-semibold text-slate-800">
               Publish to Facebook Page
             </span>
+
           </label>
 
           {publishToFb && (
             <div className="mt-3">
+
               <label className="mb-2 block text-sm font-medium text-slate-700">
                 Select Facebook Page
               </label>
@@ -413,22 +475,27 @@ export default function CreatePage({ user }: CreatePageProps) {
                   className="w-full rounded-xl border border-slate-200 bg-white p-3 text-sm"
                 >
                   <option value="">Choose a Page</option>
+
                   {pages.map((page) => (
                     <option key={page.id} value={page.id}>
                       {page.name}
                     </option>
                   ))}
+
                 </select>
               ) : (
                 <p className="text-sm text-red-600">
                   No Facebook Page connected. Connect a Page first.
                 </p>
               )}
+
             </div>
           )}
+
         </div>
 
         <div className="mt-5 flex flex-wrap gap-3">
+
           <button
             onClick={saveDraft}
             disabled={loading}
@@ -444,12 +511,16 @@ export default function CreatePage({ user }: CreatePageProps) {
             className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60"
           >
             <Send size={18} />
+
             {loading ? 'Please wait...' : 'Create Post'}
           </button>
+
         </div>
+
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+
         <h2 className="mb-4 text-lg font-bold text-slate-900">
           Saved Drafts ({drafts.length})
         </h2>
@@ -460,19 +531,24 @@ export default function CreatePage({ user }: CreatePageProps) {
           </p>
         ) : (
           <div className="space-y-3">
+
             {drafts.map((draft) => (
               <div
                 key={draft.id}
                 className="flex items-center gap-3 rounded-xl border border-slate-100 p-3"
               >
+
                 <div className="min-w-0 flex-1">
+
                   <p className="truncate text-sm font-semibold text-slate-800">
                     {draft.caption || draft.mediaName || 'Media draft'}
                   </p>
+
                   <p className="mt-1 text-xs text-slate-500">
                     {draft.mediaType || 'Text'} ·{' '}
                     {new Date(draft.savedAt).toLocaleString()}
                   </p>
+
                 </div>
 
                 <button
@@ -489,11 +565,15 @@ export default function CreatePage({ user }: CreatePageProps) {
                 >
                   <Trash2 size={17} />
                 </button>
+
               </div>
             ))}
+
           </div>
         )}
+
       </div>
+
     </div>
   );
 }
