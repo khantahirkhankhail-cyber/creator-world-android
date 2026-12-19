@@ -4,7 +4,6 @@ import {
   Video,
   Trash2,
   Save,
-  Play,
   Clock,
   FileImage,
   X,
@@ -12,6 +11,8 @@ import {
   AlertCircle,
   Sparkles,
 } from 'lucide-react';
+
+import { contentSafetyService } from '../services/contentSafetyService';
 
 type StoryItem = {
   id: string;
@@ -44,9 +45,8 @@ function openDatabase(): Promise<IDBDatabase> {
     };
 
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(
-      request.error || new Error('Database کھل نہیں سکا۔')
-    );
+    request.onerror = () =>
+      reject(request.error || new Error('Database کھل نہیں سکا۔'));
   });
 }
 
@@ -177,25 +177,31 @@ export default function StoriesPage() {
       return;
     }
 
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
+    const mediaCheck = contentSafetyService.checkMedia(file);
+
+    if (mediaCheck.status === 'blocked') {
+      setError(mediaCheck.message);
+      event.target.value = '';
+      return;
     }
 
     setSelectedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
     setTitle(file.name.replace(/\.[^/.]+$/, ''));
+
+    if (mediaCheck.status === 'review_required') {
+      setMessage(
+        'فائل منتخب ہوگئی ہے، لیکن محفوظ کرنے سے پہلے بصری جانچ ضروری ہے۔'
+      );
+    }
   }
 
   function clearSelection() {
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-    }
-
     setSelectedFile(null);
     setPreviewUrl('');
     setTitle('');
     setCaption('');
-    
+
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -212,6 +218,24 @@ export default function StoriesPage() {
       return;
     }
 
+    const textCheck = contentSafetyService.checkText(
+      `${title} ${caption}`
+    );
+
+    if (textCheck.status === 'blocked') {
+      setError(textCheck.message);
+      return;
+    }
+
+    const mediaCheck = contentSafetyService.checkMedia(selectedFile);
+
+    if (mediaCheck.status !== 'approved') {
+      setError(
+        'یہ Story ابھی محفوظ نہیں ہو سکتی۔ پہلے تصویر یا ویڈیو کی بصری جانچ ضروری ہے تاکہ نامناسب مواد روکا جا سکے۔'
+      );
+      return;
+    }
+
     try {
       setSaving(true);
       setError('');
@@ -222,7 +246,9 @@ export default function StoriesPage() {
         title: title.trim(),
         caption: caption.trim(),
         mediaName: selectedFile.name,
-        mediaType: selectedFile.type.startsWith('video/') ? 'video' : 'image',
+        mediaType: selectedFile.type.startsWith('video/')
+          ? 'video'
+          : 'image',
         createdAt: new Date().toISOString(),
         blob: selectedFile,
       };
@@ -250,6 +276,7 @@ export default function StoriesPage() {
       await deleteStory(id);
       await loadStories();
       setMessage('Story حذف ہوگئی ہے۔');
+      setError('');
     } catch {
       setError('Story حذف نہیں ہو سکی۔');
     }
@@ -287,6 +314,14 @@ export default function StoriesPage() {
           <p className="text-xs text-slate-500 dark:text-zinc-400 mb-4">
             اپنے موبائل کی Gallery سے تصویر یا ویڈیو منتخب کریں۔
           </p>
+
+          <div className="mb-4 rounded-xl bg-rose-50 dark:bg-zinc-800 p-3 text-xs leading-6">
+            <strong>Family-Friendly Policy</strong>
+            <p>
+              تمام تصاویر اور ویڈیوز میں مکمل اور مناسب لباس ضروری ہے۔
+              عریاں، نیم عریاں، جنسی یا نامناسب مواد کی اجازت نہیں۔
+            </p>
+          </div>
 
           <input
             ref={fileInputRef}
@@ -463,8 +498,8 @@ export default function StoriesPage() {
             <AlertCircle className="w-4 h-4 shrink-0" />
             <p>
               فی الحال Stories صرف اسی موبائل میں محفوظ ہوتی ہیں۔
-              Facebook پر خودکار اشاعت ابھی اس صفحے میں فعال نہیں ہے۔
-              محفوظ ہونے کا مطلب Facebook پر Publish ہونا نہیں ہے۔
+              Facebook پر خودکار اشاعت ابھی فعال نہیں ہے۔
+              بصری جانچ کا نظام شامل ہونے تک نئی تصاویر اور ویڈیوز محفوظ نہیں ہوں گی۔
             </p>
           </div>
         </div>
