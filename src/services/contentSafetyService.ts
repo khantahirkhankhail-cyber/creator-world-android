@@ -32,11 +32,10 @@ const BLOCKED_TERMS = [
   'بے لباس',
   'ننگا',
   'ننگی',
-  'فحش تصویر'
+  'فحش تصویر',
 ];
 
 export const contentSafetyService = {
-
   checkText(text: string): SafetyResult {
     const normalized = (text || '').toLowerCase();
 
@@ -48,13 +47,13 @@ export const contentSafetyService = {
       return {
         status: 'blocked',
         message:
-          'یہ مواد Creator World کی Family-Friendly پالیسی کے خلاف ہے۔'
+          'یہ مواد Creator World کی Family-Friendly پالیسی کے خلاف ہے۔',
       };
     }
 
     return {
       status: 'approved',
-      message: 'Text check passed.'
+      message: 'Text check passed.',
     };
   },
 
@@ -62,7 +61,7 @@ export const contentSafetyService = {
     if (!file) {
       return {
         status: 'blocked',
-        message: 'تصویر یا ویڈیو منتخب کریں۔'
+        message: 'تصویر یا ویڈیو منتخب کریں۔',
       };
     }
 
@@ -71,13 +70,13 @@ export const contentSafetyService = {
       'image/png',
       'image/webp',
       'video/mp4',
-      'video/webm'
+      'video/webm',
     ];
 
     if (!allowedTypes.includes(file.type)) {
       return {
         status: 'blocked',
-        message: 'یہ تصویر یا ویڈیو فارمیٹ اجازت یافتہ نہیں۔'
+        message: 'یہ تصویر یا ویڈیو فارمیٹ اجازت یافتہ نہیں۔',
       };
     }
 
@@ -86,7 +85,7 @@ export const contentSafetyService = {
     return {
       status: 'review_required',
       message:
-        'اس تصویر یا ویڈیو کو شائع کرنے سے پہلے بصری جانچ ضروری ہے۔'
+        'اس تصویر یا ویڈیو کو شائع کرنے سے پہلے بصری جانچ ضروری ہے۔',
     };
   },
 
@@ -102,5 +101,5 @@ export const contentSafetyService = {
     }
 
     return textResult;
-  }
+  },
 };
