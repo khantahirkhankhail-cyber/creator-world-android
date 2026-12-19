@@ -12,6 +12,7 @@ import {
 
 import type { ReelItem } from '../types';
 import { storageService } from '../services/storageService';
+import { contentSafetyService } from '../services/contentSafetyService';
 
 const DB_NAME = 'CreatorWorldReelFiles';
 const STORE_NAME = 'videos';
@@ -192,12 +193,42 @@ export default function ReelsPage() {
       return;
     }
 
+    const mediaCheck = contentSafetyService.checkMedia(file);
+
+    if (mediaCheck.status === 'blocked') {
+      setError(mediaCheck.message);
+      event.target.value = '';
+      return;
+    }
+
     setSelectedFile(file);
+
+    if (mediaCheck.status === 'review_required') {
+      setMessage(
+        'ویڈیو منتخب ہوگئی ہے، لیکن محفوظ کرنے سے پہلے اس کی بصری جانچ ضروری ہے۔'
+      );
+    }
   };
 
   const handleSaveReel = async () => {
     if (!selectedFile) {
       setError('پہلے موبائل گیلری سے ویڈیو منتخب کریں۔');
+      return;
+    }
+
+    const textCheck = contentSafetyService.checkText(caption);
+
+    if (textCheck.status === 'blocked') {
+      setError(textCheck.message);
+      return;
+    }
+
+    const mediaCheck = contentSafetyService.checkMedia(selectedFile);
+
+    if (mediaCheck.status !== 'approved') {
+      setError(
+        'یہ ویڈیو ابھی محفوظ نہیں کی جا سکتی۔ پہلے مکمل لباس اور Family-Friendly مواد کی بصری جانچ ضروری ہے۔'
+      );
       return;
     }
 
@@ -361,10 +392,19 @@ export default function ReelsPage() {
           <h2 className="font-bold">Upload New Reel</h2>
         </div>
 
+        <div className="rounded-xl bg-rose-50 dark:bg-zinc-800 p-3 text-xs leading-6">
+          <strong>Family-Friendly Policy</strong>
+          <p>
+            تمام Reels میں مکمل اور مناسب لباس ضروری ہے۔
+            عریاں، نیم عریاں، جنسی یا نامناسب مواد کی اجازت نہیں۔
+            اشاعت سے پہلے ویڈیو کی بصری جانچ لازمی ہوگی۔
+          </p>
+        </div>
+
         <input
           ref={fileInputRef}
           type="file"
-          accept="video/*"
+          accept="video/mp4,video/webm,video/*"
           onChange={handleFileSelect}
           className="hidden"
         />
@@ -397,7 +437,10 @@ export default function ReelsPage() {
 
         <textarea
           value={caption}
-          onChange={(event) => setCaption(event.target.value)}
+          onChange={(event) => {
+            setCaption(event.target.value);
+            setError('');
+          }}
           placeholder="Write Reel caption and #hashtags..."
           rows={3}
           className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-transparent p-3 text-sm outline-none"
@@ -412,7 +455,11 @@ export default function ReelsPage() {
         </button>
 
         <p className="text-[11px] text-slate-500">
-          ویڈیو صرف اس موبائل میں محفوظ ہوگی۔ Facebook پر خودکار شائع نہیں ہوگی۔
+          ویڈیو صرف اسی موبائل میں محفوظ ہوگی۔ Facebook پر خودکار شائع نہیں ہوگی۔
+        </p>
+
+        <p className="text-[11px] text-amber-600">
+          نوٹ: فی الحال خودکار بصری جانچ فعال نہیں، اس لیے ویڈیو محفوظ کرنے کی اجازت نہیں دی جائے گی۔
         </p>
 
         {message && (
