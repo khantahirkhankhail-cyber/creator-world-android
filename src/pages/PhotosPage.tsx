@@ -7,6 +7,7 @@ import {
   X,
   ShieldCheck,
 } from 'lucide-react';
+
 import { contentSafetyService } from '../services/contentSafetyService';
 
 interface PhotoItem {
@@ -75,10 +76,8 @@ export default function PhotosPage() {
 
     const safety = contentSafetyService.checkMedia(file);
 
-    if (safety.status !== 'approved') {
-      setMessage(
-        'تصویر محفوظ نہیں کی جا سکتی۔ پہلے Family-Friendly بصری جانچ ضروری ہے۔'
-      );
+    if (safety.status === 'blocked') {
+      setMessage(safety.message);
       event.target.value = '';
       return;
     }
@@ -117,8 +116,8 @@ export default function PhotosPage() {
       `${title} ${description} ${hashtags}`
     );
 
-    if (textSafety.status !== 'approved') {
-      setMessage('یہ تحریر Family-Friendly پالیسی کے خلاف ہے۔');
+    if (textSafety.status === 'blocked') {
+      setMessage(textSafety.message);
       return;
     }
 
@@ -169,7 +168,6 @@ export default function PhotosPage() {
 
   return (
     <div className="px-4 py-5 space-y-5">
-
       <div className="flex items-center gap-3">
         <div className="p-3 rounded-2xl bg-rose-100 dark:bg-zinc-800">
           <Camera className="w-6 h-6 text-rose-600" />
@@ -204,10 +202,7 @@ export default function PhotosPage() {
       </div>
 
       <div className="rounded-2xl border border-rose-200 dark:border-zinc-700 p-4 space-y-3">
-
-        <h2 className="font-bold text-sm">
-          Upload Photo
-        </h2>
+        <h2 className="font-bold text-sm">Upload Photo</h2>
 
         <label className="flex items-center justify-center gap-2 p-5 rounded-xl border-2 border-dashed border-rose-300 dark:border-zinc-600 cursor-pointer">
           <ImagePlus className="w-6 h-6 text-rose-600" />
@@ -344,7 +339,6 @@ export default function PhotosPage() {
           </div>
         )}
       </div>
-
     </div>
   );
 }
