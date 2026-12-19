@@ -9,6 +9,7 @@ import BottomNav from './components/BottomNav';
 
 import AuthPage from './pages/AuthPage';
 import HomePage from './pages/HomePage';
+import PhotosPage from './pages/PhotosPage';
 import ReelsPage from './pages/ReelsPage';
 import CreatePage from './pages/CreatePage';
 import StoriesPage from './pages/StoriesPage';
@@ -60,6 +61,7 @@ export default function App() {
         <div className="mx-auto max-w-lg min-h-screen bg-white/85 dark:bg-zinc-900/95 shadow-xl shadow-rose-950/5 border-x border-rose-100/80 dark:border-zinc-800 pb-24">
 
           <Routes>
+
             <Route
               path="/"
               element={
@@ -69,6 +71,11 @@ export default function App() {
                   onToggleTheme={toggleTheme}
                 />
               }
+            />
+
+            <Route
+              path="/photos"
+              element={<PhotosPage />}
             />
 
             <Route
