@@ -73,6 +73,36 @@ export const metaGraphService = {
     }
   },
 
+  async publishImageFileToPage(params: {
+    pageId: string;
+    pageAccessToken: string;
+    message: string;
+    imageFile: File;
+  }): Promise<MetaPublishResult> {
+    const { pageId, pageAccessToken, message, imageFile } = params;
+    if (!pageId || !pageAccessToken) return { success: false, error: 'Missing Page ID or Page Access Token.' };
+    if (!imageFile || !imageFile.type.startsWith('image/')) return { success: false, error: 'Choose a valid image file.' };
+    if (imageFile.size > 10 * 1024 * 1024) return { success: false, error: 'Image is larger than 10 MB. Choose a smaller image.' };
+
+    try {
+      const form = new FormData();
+      form.append('access_token', pageAccessToken);
+      form.append('source', imageFile, imageFile.name);
+      form.append('caption', message || 'Posted from Creator World');
+      const response = await fetch(`${GRAPH_BASE}/${encodeURIComponent(pageId)}/photos`, {
+        method: 'POST',
+        body: form,
+      });
+      const data = await response.json();
+      if (!response.ok || data.error) {
+        return { success: false, error: data.error?.message || 'Meta Graph API rejected the image upload.' };
+      }
+      return { success: true, postId: data.post_id || data.id };
+    } catch (err) {
+      return { success: false, error: err instanceof Error ? err.message : 'Network error uploading image to Facebook.' };
+    }
+  },
+
   async publishToPage(params: {
     pageId: string;
     pageAccessToken: string;
