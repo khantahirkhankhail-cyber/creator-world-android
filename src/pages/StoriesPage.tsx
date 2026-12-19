@@ -55,7 +55,6 @@ async function saveStory(story: StoryItem): Promise<void> {
 
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(STORE_NAME, 'readwrite');
-
     transaction.objectStore(STORE_NAME).put(story);
 
     transaction.oncomplete = () => {
@@ -101,7 +100,6 @@ async function deleteStory(id: string): Promise<void> {
 
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(STORE_NAME, 'readwrite');
-
     transaction.objectStore(STORE_NAME).delete(id);
 
     transaction.oncomplete = () => {
@@ -135,9 +133,7 @@ export default function StoriesPage() {
 
   useEffect(() => {
     return () => {
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-      }
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
 
@@ -169,9 +165,7 @@ export default function StoriesPage() {
       return;
     }
 
-    const maxSize = 50 * 1024 * 1024;
-
-    if (file.size > maxSize) {
+    if (file.size > 50 * 1024 * 1024) {
       setError('فائل 50 MB سے بڑی ہے۔ چھوٹی فائل منتخب کریں۔');
       event.target.value = '';
       return;
@@ -231,7 +225,7 @@ export default function StoriesPage() {
 
     if (mediaCheck.status !== 'approved') {
       setError(
-        'یہ Story ابھی محفوظ نہیں ہو سکتی۔ پہلے تصویر یا ویڈیو کی بصری جانچ ضروری ہے تاکہ نامناسب مواد روکا جا سکے۔'
+        'یہ Story ابھی محفوظ نہیں ہو سکتی۔ پہلے تصویر یا ویڈیو کی بصری جانچ ضروری ہے۔'
       );
       return;
     }
@@ -372,9 +366,7 @@ export default function StoriesPage() {
                   <p className="font-bold text-lg drop-shadow">
                     {title || 'Your Story'}
                   </p>
-                  <p className="text-sm drop-shadow">
-                    {caption}
-                  </p>
+                  <p className="text-sm drop-shadow">{caption}</p>
                 </div>
               </div>
 
