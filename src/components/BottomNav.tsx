@@ -1,10 +1,18 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Clapperboard, Home, MessageCircle, PlusSquare, User } from 'lucide-react';
+import {
+  Clapperboard,
+  Home,
+  MessageCircle,
+  PlusSquare,
+  User,
+  Images,
+} from 'lucide-react';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home', icon: Home },
   { to: '/reels', label: 'Reels', icon: Clapperboard },
+  { to: '/stories', label: 'Stories', icon: Images },
   { to: '/create', label: 'Create', icon: PlusSquare, accent: true },
   { to: '/messages', label: 'Messages', icon: MessageCircle },
   { to: '/profile', label: 'Profile', icon: User },
@@ -13,7 +21,7 @@ const NAV_ITEMS = [
 export default function BottomNav() {
   return (
     <nav className="fixed bottom-0 inset-x-0 z-40 pointer-events-none">
-      <div className="mx-auto max-w-lg pointer-events-auto bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-t border-rose-100 dark:border-zinc-800 px-3 pt-2 pb-safe">
+      <div className="mx-auto max-w-lg pointer-events-auto bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-t border-rose-100 dark:border-zinc-800 px-1 pt-2 pb-safe">
         <div className="flex items-center justify-around">
           {NAV_ITEMS.map(({ to, label, icon: Icon, accent }) => (
             <NavLink
@@ -21,7 +29,7 @@ export default function BottomNav() {
               to={to}
               end={to === '/'}
               className={({ isActive }) =>
-                `flex flex-col items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium transition ${
+                `flex flex-col items-center gap-1 px-1.5 py-1 rounded-xl text-[10px] font-medium transition ${
                   accent
                     ? 'text-rose-600 dark:text-rose-400'
                     : isActive
@@ -43,6 +51,7 @@ export default function BottomNav() {
                   >
                     <Icon className="w-5 h-5" />
                   </div>
+
                   <span>{label}</span>
                 </>
               )}
@@ -52,5 +61,4 @@ export default function BottomNav() {
       </div>
     </nav>
   );
-    }
-                  
+}
