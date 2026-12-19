@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Facebook,
@@ -7,81 +7,208 @@ import {
   Send,
   Trash2,
   Unplug,
+  ImagePlus,
+  AlertCircle,
 } from 'lucide-react';
+
 import { FacebookPageAccount } from '../types';
 import { storageService } from '../services/storageService';
 import { metaGraphService } from '../services/metaGraphService';
 
+const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
+
 export default function FacebookManagerPage() {
-  const [userToken, setUserToken] = useState(() => storageService.getFacebookUserToken());
-  const [pages, setPages] = useState<FacebookPageAccount[]>(() =>
-    storageService.getFacebookPages()
+  const [userToken, setUserToken] = useState(
+    () => storageService.getFacebookUserToken()
   );
-  const [selectedPageId, setSelectedPageId] = useState(() => pages[0]?.id || '');
+
+  const [pages, setPages] = useState<FacebookPageAccount[]>(
+    () => storageService.getFacebookPages()
+  );
+
+  const [selectedPageId, setSelectedPageId] = useState(
+    () => storageService.getFacebookPages()[0]?.id || ''
+  );
+
   const [message, setMessage] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState('');
+
   const [loading, setLoading] = useState(false);
   const [publishing, setPublishing] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
-  const selectedPage = pages.find((p) => p.id === selectedPageId) || null;
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const selectedPage =
+    pages.find((page) => page.id === selectedPageId) || null;
+
+  // Preview URL کی پرانی فائل کو خودکار صاف کریں
+  useEffect(() => {
+    return () => {
+      if (imagePreview) {
+        URL.revokeObjectURL(imagePreview);
+      }
+    };
+  }, [imagePreview]);
+
+  // Facebook Pages لوڈ کریں
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    const trimmed = userToken.trim();
+
+    if (!trimmed) {
+      setError('پہلے Meta User Access Token درج کریں۔');
+      return;
+    }
+
     setLoading(true);
     setError(null);
     setStatus(null);
 
-    const trimmed = userToken.trim();
-    storageService.setFacebookUserToken(trimmed);
-    const result = await metaGraphService.fetchManagedPages(trimmed);
+    try {
+      const result = await metaGraphService.fetchManagedPages(trimmed);
 
-    setLoading(false);
-    if (result.error) {
-      setError(result.error);
-      return;
-    }
+      if (result.error || !result.pages || result.pages.length === 0) {
+        setError(result.error || 'کوئی Facebook Page نہیں ملا۔');
+        return;
+      }
 
-    setPages(result.pages);
-    storageService.saveFacebookPages(result.pages);
-    if (result.pages[0]) {
+      // صرف کامیاب کنکشن پر نیا Token محفوظ کریں
+      storageService.setFacebookUserToken(trimmed);
+
+      // نئے Pages محفوظ کریں
+      storageService.saveFacebookPages(result.pages);
+
+      setPages(result.pages);
       setSelectedPageId(result.pages[0].id);
+
+      setStatus(
+        `${result.pages.length} Facebook Page کامیابی سے لوڈ ہوگئے۔ API ${metaGraphService.getApiVersion()}`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Facebook سے کنکشن نہیں ہو سکا۔'
+      );
+    } finally {
+      setLoading(false);
     }
-    setStatus(
-      `Loaded ${result.pages.length} Facebook Page(s) via Meta Graph API (${metaGraphService.getApiVersion()}).`
-    );
   };
 
-  const handleDisconnectAll = () => {
+  // صرف User Token ہٹائیں، محفوظ Pages برقرار رکھیں
+  const handleDisconnect = () => {
+    const confirmed = window.confirm(
+      'کیا آپ Meta User Token ہٹانا چاہتے ہیں؟ محفوظ Facebook Pages برقرار رہیں گے۔'
+    );
+
+    if (!confirmed) return;
+
     storageService.setFacebookUserToken('');
-    storageService.saveFacebookPages([]);
+
     setUserToken('');
-    setPages([]);
-    setSelectedPageId('');
-    setStatus('Disconnected Facebook token and cleared stored Pages on this device.');
+
+    setStatus(
+      'User Token ہٹا دیا گیا ہے۔ آپ کے محفوظ Facebook Pages برقرار ہیں۔'
+    );
+
     setError(null);
   };
 
+  // کسی ایک Page کو ہٹائیں
   const handleRemovePage = (id: string) => {
-    const updated = pages.filter((p) => p.id !== id);
+    const page = pages.find((item) => item.id === id);
+
+    if (!page) return;
+
+    const confirmed = window.confirm(
+      `کیا آپ ${page.name} کو اس موبائل کی فہرست سے ہٹانا چاہتے ہیں؟`
+    );
+
+    if (!confirmed) return;
+
+    const updated = pages.filter((item) => item.id !== id);
+
     setPages(updated);
     storageService.saveFacebookPages(updated);
+
     if (selectedPageId === id) {
       setSelectedPageId(updated[0]?.id || '');
     }
+
+    setStatus(`${page.name} محفوظ فہرست سے ہٹا دیا گیا ہے۔`);
+    setError(null);
   };
 
-  const handlePublish = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedPage) {
-      setError('Select a connected Facebook Page first.');
+  // موبائل Gallery سے تصویر منتخب کریں
+  const handleImageSelect = (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+
+    setError(null);
+    setStatus(null);
+
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setError('صرف تصویر منتخب کریں۔');
+      e.target.value = '';
       return;
     }
+
+    if (file.size > MAX_IMAGE_SIZE) {
+      setError('تصویر 10 MB سے بڑی ہے۔ چھوٹی تصویر منتخب کریں۔');
+      e.target.value = '';
+      setImageFile(null);
+      setImagePreview('');
+      return;
+    }
+
+    setImageFile(file);
+    setImageUrl('');
+    setImagePreview(URL.createObjectURL(file));
+  };
+
+  // منتخب تصویر صاف کریں
+  const clearImage = () => {
+    setImageFile(null);
+    setImagePreview('');
+    setImageUrl('');
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  // Facebook Page پر Post کریں
+  const handlePublish = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!selectedPage) {
+      setError('پہلے Facebook Page منتخب کریں۔');
+      return;
+    }
+
+    if (!selectedPage.accessToken) {
+      setError(
+        'اس Page کا Access Token دستیاب نہیں۔ دوبارہ Pages Connect کریں۔'
+      );
+      return;
+    }
+
     if (!message.trim() && !imageUrl.trim() && !imageFile) {
-      setError('Enter post text, choose an image, or provide an image URL.');
+      setError('Post کا Text لکھیں یا تصویر منتخب کریں۔');
+      return;
+    }
+
+    if (imageFile && imageFile.size > MAX_IMAGE_SIZE) {
+      setError('تصویر 10 MB سے بڑی ہے۔');
       return;
     }
 
@@ -89,52 +216,81 @@ export default function FacebookManagerPage() {
     setError(null);
     setStatus(null);
 
-    const res = imageFile
-      ? await metaGraphService.publishImageFileToPage({
-          pageId: selectedPage.id,
-          pageAccessToken: selectedPage.accessToken,
-          message: message.trim(),
-          imageFile,
-        })
-      : await metaGraphService.publishToPage({
-          pageId: selectedPage.id,
-          pageAccessToken: selectedPage.accessToken,
-          message: message.trim() || 'Posted from Creator World',
-          mediaUrl: imageUrl.trim() || undefined,
-          mediaType: imageUrl.trim() ? 'image' : undefined,
-        });
+    try {
+      const result = imageFile
+        ? await metaGraphService.publishImageFileToPage({
+            pageId: selectedPage.id,
+            pageAccessToken: selectedPage.accessToken,
+            message: message.trim(),
+            imageFile,
+          })
+        : await metaGraphService.publishToPage({
+            pageId: selectedPage.id,
+            pageAccessToken: selectedPage.accessToken,
+            message: message.trim() || 'Posted from Creator World',
+            mediaUrl: imageUrl.trim() || undefined,
+            mediaType: imageUrl.trim() ? 'image' : undefined,
+          });
 
-    setPublishing(false);
-    if (!res.success) {
-      setError(res.error || 'Publishing failed.');
-      return;
+      if (!result.success) {
+        setError(result.error || 'Facebook پر Post نہیں ہو سکی۔');
+        return;
+      }
+
+      setMessage('');
+      clearImage();
+
+      setStatus(
+        `${selectedPage.name} پر Post کامیابی سے Publish ہوگئی۔ Post ID: ${
+          result.postId || 'Meta نے ID واپس نہیں دی'
+        }`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Facebook پر Publish کرتے وقت خرابی پیش آئی۔'
+      );
+    } finally {
+      setPublishing(false);
     }
-
-    setMessage('');
-    setImageUrl('');
-    setImageFile(null);
-    setImagePreview('');
-    setStatus(`Published to ${selectedPage.name} (ID: ${res.postId || 'returned'}).`);
   };
 
   return (
-    <div className="p-4 pt-safe space-y-5">
-      <div className="flex items-center gap-2">
-        <Facebook className="w-5 h-5 text-blue-600" />
-        <h1 className="text-xl font-bold">Facebook Page Manager</h1>
+    <div className="min-h-screen p-4 pt-safe pb-8 space-y-5 bg-rose-50/50 dark:bg-zinc-950">
+
+      {/* Header */}
+      <div className="flex items-center gap-3">
+        <div className="p-2.5 rounded-xl bg-blue-600 text-white">
+          <Facebook className="w-6 h-6" />
+        </div>
+
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+            Facebook Page Manager
+          </h1>
+
+          <p className="text-xs text-slate-500 dark:text-zinc-400">
+            Facebook Pages Only • No Instagram
+          </p>
+        </div>
       </div>
 
-      <p className="text-xs text-slate-500 dark:text-zinc-400">
-        Facebook Pages only (Meta Graph API {metaGraphService.getApiVersion()}). No Instagram integration. A full Facebook Login OAuth SDK flow is not bundled here; paste a Meta User Access Token from your Meta Developer app. Never put Meta App Secrets in frontend code—handle token exchange/refresh on a secure backend in production.
-      </p>
+      <div className="rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 p-3">
+        <p className="text-xs text-blue-800 dark:text-blue-300">
+          Meta Graph API {metaGraphService.getApiVersion()} استعمال ہو رہی ہے۔
+          صرف ان Facebook Pages کو منظم کریں جن کی اجازت آپ کے پاس ہے۔
+        </p>
+      </div>
 
+      {/* Connection Form */}
       <form
         onSubmit={handleConnect}
         className="bg-white dark:bg-zinc-900 border border-blue-100 dark:border-zinc-800 rounded-2xl p-4 space-y-3"
       >
-        <label className="flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400">
+        <label className="flex items-center gap-2 text-sm font-bold text-blue-700 dark:text-blue-400">
           <KeyRound className="w-4 h-4" />
-          <span>Meta User Access Token</span>
+          Meta User Access Token
         </label>
 
         <input
@@ -142,140 +298,253 @@ export default function FacebookManagerPage() {
           placeholder="Paste Meta User Access Token"
           value={userToken}
           onChange={(e) => setUserToken(e.target.value)}
-          className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-blue-500"
+          autoComplete="off"
+          className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 px-3 py-3 text-xs outline-none focus:ring-2 focus:ring-blue-500"
         />
 
-        <div className="flex gap-2">
-          <button
-            type="submit"
-            disabled={loading}
-            className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 text-white text-xs font-semibold py-2.5 disabled:opacity-60"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>{loading ? 'Connecting...' : 'Connect & Load Pages'}</span>
-          </button>
+        <button
+          type="submit"
+          disabled={loading}
+          className="w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 text-white text-sm font-bold py-3 disabled:opacity-50"
+        >
+          <RefreshCw
+            className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
+          />
 
-          <button
-            type="button"
-            onClick={handleDisconnectAll}
-            className="inline-flex items-center justify-center gap-1.5 px-3 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs font-semibold"
-          >
-            <Unplug className="w-3.5 h-3.5" />
-            <span>Disconnect</span>
-          </button>
-        </div>
+          {loading ? 'Connecting...' : 'Connect & Load Facebook Pages'}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleDisconnect}
+          className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-zinc-700 py-2.5 text-xs font-semibold"
+        >
+          <Unplug className="w-4 h-4" />
+          Remove User Token
+        </button>
+
+        <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+          Token ہٹانے سے محفوظ Pages حذف نہیں ہوں گے۔ Meta App Secret
+          کبھی بھی اس ایپ میں درج نہ کریں۔
+        </p>
       </form>
 
+      {/* Error Message */}
       {error && (
-        <div className="p-3 rounded-xl bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs">
-          {error}
+        <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
         </div>
       )}
 
+      {/* Success Message */}
       {status && (
-        <div className="p-3 rounded-xl bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
+        <div className="flex items-start gap-2 p-3 rounded-xl bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{status}</span>
         </div>
       )}
 
-      <div className="space-y-2">
-        <h2 className="text-sm font-bold">Authorized Facebook Pages ({pages.length})</h2>
+      {/* Connected Pages */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+            Authorized Facebook Pages
+          </h2>
+
+          <span className="rounded-full bg-blue-100 dark:bg-blue-500/15 px-3 py-1 text-xs font-bold text-blue-700 dark:text-blue-300">
+            {pages.length}
+          </span>
+        </div>
+
         {pages.length === 0 ? (
-          <p className="text-xs text-slate-400">No Facebook Pages stored yet.</p>
+          <div className="rounded-xl border border-dashed border-slate-300 dark:border-zinc-700 p-5 text-center">
+            <Facebook className="w-8 h-8 mx-auto mb-2 text-slate-400" />
+
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              ابھی کوئی Facebook Page محفوظ نہیں ہے۔
+            </p>
+          </div>
         ) : (
-          pages.map((p) => (
+          pages.map((page) => (
             <div
-              key={p.id}
-              className="flex items-center justify-between p-3 rounded-2xl bg-white dark:bg-zinc-900 border border-rose-100 dark:border-zinc-800"
+              key={page.id}
+              className="flex items-center gap-3 p-3 rounded-2xl bg-white dark:bg-zinc-900 border border-blue-100 dark:border-zinc-800"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src={p.pictureUrl}
-                  alt={p.name}
-                  className="w-10 h-10 rounded-full object-cover shrink-0"
-                />
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold truncate">{p.name}</p>
-                  <p className="text-[11px] text-slate-400 truncate">
-                    {p.category} • ID: {p.id} • Connected: {p.connectedAt}
-                  </p>
-                </div>
+              <img
+                src={page.pictureUrl}
+                alt={page.name}
+                className="w-12 h-12 rounded-full object-cover shrink-0"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+              />
+
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  {page.name}
+                </p>
+
+                <p className="text-[10px] text-slate-500 dark:text-zinc-400">
+                  {page.category}
+                </p>
+
+                <p className="text-[10px] text-slate-400 truncate">
+                  Page ID: {page.id}
+                </p>
               </div>
+
               <button
                 type="button"
-                onClick={() => handleRemovePage(p.id)}
-                aria-label={`Remove ${p.name}`}
-                className="p-2 text-slate-400 hover:text-rose-600"
+                onClick={() => handleRemovePage(page.id)}
+                aria-label={`Remove ${page.name}`}
+                className="p-2 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
           ))
         )}
-      </div>
+      </section>
 
+      {/* Publishing Form */}
       {pages.length > 0 && (
         <form
           onSubmit={handlePublish}
-          className="bg-white dark:bg-zinc-900 border border-rose-100 dark:border-zinc-800 rounded-2xl p-4 space-y-3"
+          className="bg-white dark:bg-zinc-900 border border-blue-100 dark:border-zinc-800 rounded-2xl p-4 space-y-4"
         >
-          <h2 className="text-sm font-bold">Publish to Selected Page</h2>
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+            Publish to Facebook
+          </h2>
 
-          <select
-            value={selectedPageId}
-            onChange={(e) => setSelectedPageId(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-xs"
-          >
-            {pages.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.id})
-              </option>
-            ))}
-          </select>
+          <div>
+            <label className="block text-xs font-semibold mb-2">
+              Select Facebook Page
+            </label>
 
-          <textarea
-            rows={3}
-            placeholder="Text post message..."
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 p-3 text-xs resize-none"
-          />
+            <select
+              value={selectedPageId}
+              onChange={(e) => setSelectedPageId(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-3 text-xs"
+            >
+              {pages.map((page) => (
+                <option key={page.id} value={page.id}>
+                  {page.name}
+                </option>
+              ))}
+            </select>
+          </div>
 
+          <div>
+            <label className="block text-xs font-semibold mb-2">
+              Post Text
+            </label>
+
+            <textarea
+              rows={4}
+              maxLength={5000}
+              placeholder="اپنی Facebook پوسٹ لکھیں..."
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 p-3 text-xs resize-none"
+            />
+
+            <p className="text-right text-[10px] text-slate-400">
+              {message.length}/5000
+            </p>
+          </div>
+
+          {/* Image Upload */}
           <div className="space-y-2">
-            <label className="block text-xs font-semibold">Choose photo from phone gallery</label>
+            <label className="block text-xs font-semibold">
+              <span className="inline-flex items-center gap-2">
+                <ImagePlus className="w-4 h-4" />
+                Choose Photo from Gallery
+              </span>
+            </label>
+
             <input
+              ref={fileInputRef}
               type="file"
               accept="image/*"
-              onChange={(e) => {
-                const file = e.target.files?.[0] || null;
-                setImageFile(file);
-                setImageUrl('');
-                setImagePreview(file ? URL.createObjectURL(file) : '');
-              }}
-              className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-xs"
+              onChange={handleImageSelect}
+              className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-3 text-xs"
             />
-            {imagePreview && <img src={imagePreview} alt="Selected upload preview" className="max-h-56 rounded-xl object-contain" />}
-            <p className="text-[11px] text-slate-500">Image upload uses the selected original file (maximum 10 MB). Meta permissions and Page token must allow photo publishing.</p>
+
+            {imagePreview && (
+              <div className="space-y-2">
+                <img
+                  src={imagePreview}
+                  alt="Selected photo preview"
+                  className="max-h-64 w-full rounded-xl object-contain bg-black"
+                />
+
+                <button
+                  type="button"
+                  onClick={clearImage}
+                  className="text-xs text-red-500 font-semibold"
+                >
+                  Remove Selected Photo
+                </button>
+              </div>
+            )}
+
+            <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+              زیادہ سے زیادہ تصویر کا سائز 10 MB ہے۔
+            </p>
           </div>
-          <input
-            type="url"
-            placeholder="Or enter an online photo URL (https://...)"
-            value={imageUrl}
-            onChange={(e) => { setImageUrl(e.target.value); if (e.target.value) { setImageFile(null); setImagePreview(''); } }}
-            className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-xs"
-          />
+
+          {/* Online Image URL */}
+          <div>
+            <label className="block text-xs font-semibold mb-2">
+              Or Online Image URL
+            </label>
+
+            <input
+              type="url"
+              placeholder="https://example.com/photo.jpg"
+              value={imageUrl}
+              onChange={(e) => {
+                setImageUrl(e.target.value);
+
+                if (e.target.value) {
+                  setImageFile(null);
+                  setImagePreview('');
+
+                  if (fileInputRef.current) {
+                    fileInputRef.current.value = '';
+                  }
+                }
+              }}
+              className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-3 text-xs"
+            />
+          </div>
 
           <button
             type="submit"
             disabled={publishing}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 text-white text-xs font-semibold py-2.5 disabled:opacity-60"
+            className="w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 text-white text-sm font-bold py-3.5 disabled:opacity-50"
           >
-            <Send className="w-3.5 h-3.5" />
-            <span>{publishing ? 'Publishing...' : 'Publish to Facebook Page'}</span>
+            <Send className="w-4 h-4" />
+
+            {publishing ? 'Publishing...' : 'Publish to Facebook Page'}
           </button>
+
+          <p className="text-[10px] text-slate-500 dark:text-zinc-400">
+            Facebook پر کامیاب اشاعت Meta API کی اجازت، Page Access Token
+            اور متعلقہ Permissions پر منحصر ہے۔
+          </p>
         </form>
       )}
+
+      {/* Important Notice */}
+      <div className="rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 p-3">
+        <p className="text-xs text-amber-800 dark:text-amber-300">
+          نوٹ: یہ Facebook Page Manager ہے۔ Instagram شامل نہیں ہے۔
+          محفوظ Page کا مطلب یہ نہیں کہ اس کا Token ہمیشہ فعال رہے گا۔
+          Token Expire ہونے پر دوبارہ اجازت درکار ہو سکتی ہے۔
+        </p>
+      </div>
     </div>
   );
 }
