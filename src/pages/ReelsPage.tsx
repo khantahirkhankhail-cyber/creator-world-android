@@ -5,7 +5,6 @@ import {
   Clapperboard,
   Heart,
   Music2,
-  Play,
   Trash2,
   Upload,
   Video,
@@ -58,7 +57,8 @@ async function getVideoBlob(id: string): Promise<Blob | undefined> {
   const db = await openReelDB();
 
   return new Promise((resolve, reject) => {
-    const request = db.transaction(STORE_NAME, 'readonly')
+    const request = db
+      .transaction(STORE_NAME, 'readonly')
       .objectStore(STORE_NAME)
       .get(id);
 
@@ -109,7 +109,6 @@ export default function ReelsPage() {
 
   const [videoSources, setVideoSources] = useState<Record<string, string>>({});
   const [activeIndex, setActiveIndex] = useState(0);
-
   const [caption, setCaption] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
@@ -139,7 +138,7 @@ export default function ReelsPage() {
             sources[reel.id] = url;
           }
         } catch {
-          // A missing local video is shown as unavailable.
+          // Missing local video.
         }
       }
 
@@ -187,9 +186,7 @@ export default function ReelsPage() {
       return;
     }
 
-    const maxSize = 100 * 1024 * 1024;
-
-    if (file.size > maxSize) {
+    if (file.size > 100 * 1024 * 1024) {
       setError('ویڈیو کا سائز 100 MB سے کم ہونا چاہیے۔');
       event.target.value = '';
       return;
@@ -256,7 +253,7 @@ export default function ReelsPage() {
       setMessage('آپ کی ویڈیو موبائل میں محفوظ ہو گئی ہے۔');
     } catch {
       setError(
-        'ویڈیو محفوظ نہیں ہو سکی۔ موبائل کی اسٹوریج یا اجازت چیک کریں۔'
+        'ویڈیو محفوظ نہیں ہو سکی۔ موبائل کی اسٹوریج چیک کریں۔'
       );
     } finally {
       setSaving(false);
@@ -286,15 +283,13 @@ export default function ReelsPage() {
 
   const handleDeleteReel = async (reel: ReelItem) => {
     if (reel.isDemo) {
-      setError('Demo Reel کو حذف کرنے کی اجازت نہیں ہے۔');
+      setError('Demo Reel حذف نہیں کی جا سکتی۔');
       return;
     }
 
-    const confirmed = window.confirm(
-      'کیا آپ واقعی یہ Reel حذف کرنا چاہتے ہیں؟'
-    );
-
-    if (!confirmed) return;
+    if (!window.confirm('کیا آپ واقعی یہ Reel حذف کرنا چاہتے ہیں؟')) {
+      return;
+    }
 
     try {
       if (reel.videoUrl.startsWith(BLOB_PREFIX)) {
@@ -417,8 +412,7 @@ export default function ReelsPage() {
         </button>
 
         <p className="text-[11px] text-slate-500">
-          ویڈیو اس موبائل میں محفوظ ہوگی۔ یہ خودکار Facebook یا Instagram پر
-          شائع نہیں ہوگی۔
+          ویڈیو صرف اس موبائل میں محفوظ ہوگی۔ Facebook پر خودکار شائع نہیں ہوگی۔
         </p>
 
         {message && (
@@ -504,12 +498,15 @@ export default function ReelsPage() {
                 </div>
 
                 <button
-                  onClick={handleToggleLike.bind(null, currentReel.id)}
+                  onClick={() => handleToggleLike(currentReel.id)}
                   className="absolute right-3 bottom-28 rounded-full bg-black/60 p-3 text-white"
+                  aria-label="Like Reel"
                 >
                   <Heart
                     className={`w-6 h-6 ${
-                      currentReel.likedByMe ? 'fill-rose-500 text-rose-500' : ''
+                      currentReel.likedByMe
+                        ? 'fill-rose-500 text-rose-500'
+                        : ''
                     }`}
                   />
                 </button>
