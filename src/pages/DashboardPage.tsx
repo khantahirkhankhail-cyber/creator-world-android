@@ -8,6 +8,7 @@ import {
   Facebook,
   CheckCircle2,
 } from 'lucide-react';
+
 import { storageService } from '../services/storageService';
 
 interface DailyTargets {
@@ -18,6 +19,10 @@ interface DailyTargets {
 }
 
 interface StoryRecord {
+  createdAt?: string;
+}
+
+interface PhotoRecord {
   createdAt?: string;
 }
 
@@ -37,10 +42,10 @@ function getTargets(): DailyTargets {
     const parsed = JSON.parse(saved);
 
     return {
-      photos: Number(parsed.photos ?? 10),
-      posts: Number(parsed.posts ?? 4),
-      stories: Number(parsed.stories ?? 10),
-      reels: Number(parsed.reels ?? 6),
+      photos: Math.max(0, Number(parsed.photos ?? 10)),
+      posts: Math.max(0, Number(parsed.posts ?? 4)),
+      stories: Math.max(0, Number(parsed.stories ?? 10)),
+      reels: Math.max(0, Number(parsed.reels ?? 6)),
     };
   } catch {
     return DEFAULT_TARGETS;
@@ -57,6 +62,22 @@ function isToday(value?: string): boolean {
   return date.toDateString() === new Date().toDateString();
 }
 
+function getTodayPhotos(): number {
+  try {
+    const saved = localStorage.getItem('cw_photos_v1');
+
+    if (!saved) return 0;
+
+    const photos = JSON.parse(saved) as PhotoRecord[];
+
+    if (!Array.isArray(photos)) return 0;
+
+    return photos.filter(photo => isToday(photo.createdAt)).length;
+  } catch {
+    return 0;
+  }
+}
+
 function ProgressCard({
   title,
   count,
@@ -69,10 +90,13 @@ function ProgressCard({
   icon: React.ElementType;
 }) {
   const percentage =
-    target > 0 ? Math.min(100, Math.round((count / target) * 100)) : 0;
+    target > 0
+      ? Math.min(100, Math.round((count / target) * 100))
+      : 0;
 
   return (
     <div className="p-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-rose-100 dark:border-zinc-800 space-y-3">
+
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Icon className="w-4 h-4 text-rose-600" />
@@ -90,6 +114,7 @@ function ProgressCard({
 
       <div className="flex items-end justify-between">
         <p className="text-2xl font-bold">{count}</p>
+
         <p className="text-[11px] text-slate-500 dark:text-zinc-400">
           Target: {target}
         </p>
@@ -112,41 +137,41 @@ function ProgressCard({
 export default function DashboardPage() {
   const [targets, setTargets] = useState<DailyTargets>(getTargets);
 
+  const [todayPhotos, setTodayPhotos] = useState(getTodayPhotos);
   const [todayStories, setTodayStories] = useState(0);
 
   const posts = storageService.getPosts();
   const reels = storageService.getReels();
   const pages = storageService.getFacebookPages();
 
-  const todayPosts = posts.filter((p) => isToday(p.createdAt));
-
-  const todayPhotos = todayPosts.filter(
-    (p) => p.mediaType === 'image'
-  ).length;
+  const todayPosts = posts.filter(
+    p => isToday(p.createdAt)
+  );
 
   const todayTextPosts = todayPosts.filter(
-    (p) => !p.mediaType
+    p => !p.mediaType
   ).length;
 
   const todayReels = reels.filter(
-    (r) => isToday(r.createdAt)
+    r => isToday(r.createdAt)
   ).length;
 
   const fbPublishedPosts = posts.filter(
-    (p) => p.publishedToFacebook
+    p => p.publishedToFacebook
   );
 
   useEffect(() => {
-    const refreshTargets = () => {
+    const refreshDashboard = () => {
       setTargets(getTargets());
+      setTodayPhotos(getTodayPhotos());
     };
 
-    window.addEventListener('focus', refreshTargets);
-    window.addEventListener('storage', refreshTargets);
+    window.addEventListener('focus', refreshDashboard);
+    window.addEventListener('storage', refreshDashboard);
 
     return () => {
-      window.removeEventListener('focus', refreshTargets);
-      window.removeEventListener('storage', refreshTargets);
+      window.removeEventListener('focus', refreshDashboard);
+      window.removeEventListener('storage', refreshDashboard);
     };
   }, []);
 
@@ -163,26 +188,37 @@ export default function DashboardPage() {
 
         if (!db.objectStoreNames.contains('stories')) {
           db.close();
+          if (active) setTodayStories(0);
           return;
         }
 
-        const transaction = db.transaction('stories', 'readonly');
+        const transaction = db.transaction(
+          'stories',
+          'readonly'
+        );
+
         const store = transaction.objectStore('stories');
         const getAllRequest = store.getAll();
 
         getAllRequest.onsuccess = () => {
-          if (!active) return;
+          if (!active) {
+            db.close();
+            return;
+          }
 
-          const stories = getAllRequest.result as StoryRecord[];
+          const stories =
+            getAllRequest.result as StoryRecord[];
 
           setTodayStories(
-            stories.filter((story) => isToday(story.createdAt)).length
+            stories.filter(story => isToday(story.createdAt)).length
           );
 
           db.close();
         };
 
-        getAllRequest.onerror = () => db.close();
+        getAllRequest.onerror = () => {
+          db.close();
+        };
       };
 
       request.onerror = () => {
@@ -192,8 +228,13 @@ export default function DashboardPage() {
 
     loadStories();
 
+    const refreshStories = () => loadStories();
+
+    window.addEventListener('focus', refreshStories);
+
     return () => {
       active = false;
+      window.removeEventListener('focus', refreshStories);
     };
   }, []);
 
@@ -202,18 +243,27 @@ export default function DashboardPage() {
 
       <div className="flex items-center gap-2">
         <BarChart3 className="w-5 h-5 text-rose-600" />
-        <h1 className="text-xl font-bold">Creator World Dashboard</h1>
+
+        <h1 className="text-xl font-bold">
+          Creator World Dashboard
+        </h1>
       </div>
 
       <div className="p-3 rounded-xl bg-rose-50 dark:bg-zinc-900 border border-rose-100 dark:border-zinc-800">
-        <p className="text-xs font-semibold">Today's Content Progress</p>
+
+        <p className="text-xs font-semibold">
+          Today's Content Progress
+        </p>
+
         <p className="mt-1 text-[11px] text-slate-500 dark:text-zinc-400">
           Progress is calculated from content saved locally today.
           It does not mean the content has been published to Facebook.
         </p>
+
       </div>
 
       <div className="grid grid-cols-2 gap-2.5">
+
         <ProgressCard
           title="Photos"
           count={todayPhotos}
@@ -241,36 +291,70 @@ export default function DashboardPage() {
           target={targets.reels}
           icon={Clapperboard}
         />
+
       </div>
 
       <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-rose-100 dark:border-zinc-800 space-y-2">
-        <h2 className="text-sm font-bold">Content Library</h2>
+
+        <h2 className="text-sm font-bold">
+          Content Library
+        </h2>
+
+        <div className="flex justify-between text-xs">
+          <span className="text-slate-500 dark:text-zinc-400">
+            Total Photos
+          </span>
+
+          <span className="font-semibold">
+            {(() => {
+              try {
+                const saved = localStorage.getItem('cw_photos_v1');
+                const photos = saved ? JSON.parse(saved) : [];
+                return Array.isArray(photos) ? photos.length : 0;
+              } catch {
+                return 0;
+              }
+            })()}
+          </span>
+        </div>
 
         <div className="flex justify-between text-xs">
           <span className="text-slate-500 dark:text-zinc-400">
             Total Posts
           </span>
-          <span className="font-semibold">{posts.length}</span>
+
+          <span className="font-semibold">
+            {posts.length}
+          </span>
         </div>
 
         <div className="flex justify-between text-xs">
           <span className="text-slate-500 dark:text-zinc-400">
             Total Reels
           </span>
-          <span className="font-semibold">{reels.length}</span>
+
+          <span className="font-semibold">
+            {reels.length}
+          </span>
         </div>
 
         <div className="flex justify-between text-xs">
           <span className="text-slate-500 dark:text-zinc-400">
             Facebook Published Posts
           </span>
-          <span className="font-semibold">{fbPublishedPosts.length}</span>
+
+          <span className="font-semibold">
+            {fbPublishedPosts.length}
+          </span>
         </div>
+
       </div>
 
       <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-rose-100 dark:border-zinc-800 space-y-2">
+
         <div className="flex items-center gap-2">
           <Facebook className="w-4 h-4 text-blue-600" />
+
           <h2 className="text-sm font-bold">
             Facebook Pages Connection
           </h2>
@@ -285,9 +369,11 @@ export default function DashboardPage() {
         <p className="text-[10px] text-slate-400">
           This shows locally stored Pages, not a live connection check.
         </p>
+
       </div>
 
       <div className="space-y-2">
+
         <h2 className="text-sm font-bold">
           Facebook Publishing History ({fbPublishedPosts.length})
         </h2>
@@ -297,12 +383,14 @@ export default function DashboardPage() {
             No Facebook publishing records found.
           </p>
         ) : (
-          fbPublishedPosts.map((p) => (
+          fbPublishedPosts.map(p => (
             <div
               key={p.id}
               className="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-rose-100 dark:border-zinc-800 text-xs"
             >
-              <p className="font-semibold truncate">{p.caption}</p>
+              <p className="font-semibold truncate">
+                {p.caption}
+              </p>
 
               <p className="text-[11px] text-slate-400">
                 {p.createdAt}
@@ -311,6 +399,7 @@ export default function DashboardPage() {
             </div>
           ))
         )}
+
       </div>
 
       <p className="text-[10px] text-center text-slate-400">
