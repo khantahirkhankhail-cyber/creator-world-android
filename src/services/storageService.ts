@@ -1,4 +1,4 @@
-import {
+import type {
   AppPreferences,
   BankLedgerEntry,
   Conversation,
@@ -13,132 +13,70 @@ import {
 const KEYS = {
   USER: 'cw_v3_user',
   THEME: 'cw_v3_theme',
-  POSTS: 'cw_v3_posts',
-  DRAFTS: 'cw_v3_drafts',
-  REELS: 'cw_v3_reels',
-  CHATS: 'cw_v3_chats',
-  BANK: 'cw_v3_bank',
-  FB_PAGES: 'cw_v3_fb_pages',
-  FB_TOKEN: 'cw_v3_fb_token',
-  PREFS: 'cw_v3_prefs',
 };
 
-const DEMO_POSTS: PostItem[] = [
-  {
-    id: 'demo-post-1',
-    authorId: 'demo-alina',
-    authorName: 'Alina Rose',
-    authorUsername: '@alinarose.official',
-    authorAvatar:
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
-    isDemo: true,
-    caption: 'DEMO POST: Sample photo card layout for Facebook Page publishing preview.',
-    mediaUrl:
-      'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&fit=crop&w=900&q=80',
-    mediaName: 'demo-studio.jpg',
-    mediaType: 'image',
-    likes: 0,
-    likedByMe: false,
-    comments: [
-      {
-        id: 'demo-c-1',
-        author: 'DEMO Reviewer',
-        text: 'DEMO comment stored locally.',
-        createdAt: 'DEMO',
-      },
-    ],
-    createdAt: 'DEMO',
-    publishedToFacebook: false,
-  },
-];
-
-const DEMO_REELS: ReelItem[] = [
-  {
-    id: 'demo-reel-1',
-    authorName: 'Alina Rose',
-    authorUsername: '@alinarose.official',
-    authorAvatar:
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
-    isDemo: true,
-    caption: 'DEMO REEL: Select a local video file from your device or test this sample clip.',
-    audioTitle: 'DEMO Clip',
-    videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-    likes: 0,
-    likedByMe: false,
-  },
-];
-
-const DEMO_CHATS: Conversation[] = [
-  {
-    id: 'demo-chat-1',
-    contactName: 'Local Demo Thread',
-    contactUsername: '@demo.inbox',
-    contactAvatar:
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
-    isDemo: true,
-    unread: 1,
-    lastMessage: 'DEMO: Local messages only — no backend messaging server connected.',
-    lastTimestamp: 'DEMO',
-    messages: [
-      {
-        id: 'demo-m-1',
-        sender: 'them',
-        text: 'DEMO: Messages typed here are saved locally on this device only.',
-        timestamp: 'DEMO',
-      },
-    ],
-  },
-];
-
-const DEMO_LEDGER: BankLedgerEntry[] = [
-  {
-    id: 'demo-tx-1',
-    title: 'DEMO Coin / Reward Sample Entry (Not Real Money)',
-    source: 'DEMO Entry',
-    amount: 0,
-    type: 'credit',
-    isDemo: true,
-    date: 'DEMO',
-  },
-];
-
-const DEFAULT_PREFS: AppPreferences = {
+const DEFAULT_PREFERENCES: AppPreferences = {
   privateProfileDemo: false,
   pushAlertsLocal: true,
 };
 
-function readJson<T>(key: string, fallback: T): T {
+const readJson = <T>(key: string, fallback: T): T => {
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
+    const value = localStorage.getItem(key);
+    return value ? (JSON.parse(value) as T) : fallback;
   } catch {
     return fallback;
   }
-}
+};
 
-function writeJson<T>(key: string, value: T): void {
+const writeJson = <T>(key: string, value: T): void => {
   try {
     localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota errors in restricted webviews
+  } catch (error) {
+    console.error('Storage error:', error);
   }
-}
+};
+
+const getUserId = (): string | null => {
+  const user = readJson<UserProfile | null>(KEYS.USER, null);
+  return user?.id || null;
+};
+
+const userKey = (name: string): string => {
+  const userId = getUserId();
+
+  if (!userId) return '';
+
+  return `cw_v3_${name}_${encodeURIComponent(userId)}`;
+};
+
+const readUserData = <T>(name: string, fallback: T): T => {
+  const key = userKey(name);
+
+  if (!key) return fallback;
+
+  return readJson<T>(key, fallback);
+};
+
+const saveUserData = <T>(name: string, value: T): void => {
+  const key = userKey(name);
+
+  if (!key) return;
+
+  writeJson(key, value);
+};
 
 export const storageService = {
+  // Theme
   getTheme(): ThemeMode {
-    const saved = localStorage.getItem(KEYS.THEME);
-    return saved === 'dark' ? 'dark' : 'light';
+    return readJson<ThemeMode>(KEYS.THEME, 'light');
   },
 
   setTheme(theme: ThemeMode): void {
-    localStorage.setItem(KEYS.THEME, theme);
-    if (theme === 'dark') {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
+    writeJson(KEYS.THEME, theme);
   },
 
+  // User account
   getUser(): UserProfile | null {
     return readJson<UserProfile | null>(KEYS.USER, null);
   },
@@ -151,73 +89,83 @@ export const storageService = {
     localStorage.removeItem(KEYS.USER);
   },
 
+  // Posts
   getPosts(): PostItem[] {
-    return readJson<PostItem[]>(KEYS.POSTS, DEMO_POSTS);
+    return readUserData<PostItem[]>('posts', []);
   },
 
   savePosts(posts: PostItem[]): void {
-    writeJson(KEYS.POSTS, posts);
+    saveUserData('posts', posts);
   },
 
-  addPost(post: PostItem): PostItem[] {
-    const updated = [post, ...this.getPosts()];
-    this.savePosts(updated);
-    return updated;
+  addPost(post: PostItem): void {
+    const posts = this.getPosts();
+    this.savePosts([post, ...posts]);
   },
 
+  // Drafts
   getDrafts(): PostDraft[] {
-    return readJson<PostDraft[]>(KEYS.DRAFTS, []);
+    return readUserData<PostDraft[]>('drafts', []);
   },
 
   saveDrafts(drafts: PostDraft[]): void {
-    writeJson(KEYS.DRAFTS, drafts);
+    saveUserData('drafts', drafts);
   },
 
+  // Reels
   getReels(): ReelItem[] {
-    return readJson<ReelItem[]>(KEYS.REELS, DEMO_REELS);
+    return readUserData<ReelItem[]>('reels', []);
   },
 
   saveReels(reels: ReelItem[]): void {
-    writeJson(KEYS.REELS, reels);
+    saveUserData('reels', reels);
   },
 
+  // Conversations
   getConversations(): Conversation[] {
-    return readJson<Conversation[]>(KEYS.CHATS, DEMO_CHATS);
+    return readUserData<Conversation[]>('chats', []);
   },
 
   saveConversations(conversations: Conversation[]): void {
-    writeJson(KEYS.CHATS, conversations);
+    saveUserData('chats', conversations);
   },
 
+  // Creator Bank
   getLedgerEntries(): BankLedgerEntry[] {
-    return readJson<BankLedgerEntry[]>(KEYS.BANK, DEMO_LEDGER);
+    return readUserData<BankLedgerEntry[]>('bank', []);
   },
 
   saveLedgerEntries(entries: BankLedgerEntry[]): void {
-    writeJson(KEYS.BANK, entries);
+    saveUserData('bank', entries);
   },
 
+  // Facebook Pages
   getFacebookPages(): FacebookPageAccount[] {
-    return readJson<FacebookPageAccount[]>(KEYS.FB_PAGES, []);
+    return readUserData<FacebookPageAccount[]>('fb_pages', []);
   },
 
   saveFacebookPages(pages: FacebookPageAccount[]): void {
-    writeJson(KEYS.FB_PAGES, pages);
+    saveUserData('fb_pages', pages);
   },
 
-  getFacebookUserToken(): string {
-    return localStorage.getItem(KEYS.FB_TOKEN) || '';
+  // Facebook User Token
+  getFacebookUserToken(): string | null {
+    return readUserData<string | null>('fb_token', null);
   },
 
   setFacebookUserToken(token: string): void {
-    localStorage.setItem(KEYS.FB_TOKEN, token);
+    saveUserData('fb_token', token);
   },
 
+  // Preferences
   getPreferences(): AppPreferences {
-    return readJson<AppPreferences>(KEYS.PREFS, DEFAULT_PREFS);
+    return readUserData<AppPreferences>(
+      'prefs',
+      DEFAULT_PREFERENCES
+    );
   },
 
-  savePreferences(prefs: AppPreferences): void {
-    writeJson(KEYS.PREFS, prefs);
+  savePreferences(preferences: AppPreferences): void {
+    saveUserData('prefs', preferences);
   },
 };
