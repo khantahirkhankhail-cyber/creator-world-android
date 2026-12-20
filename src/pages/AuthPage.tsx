@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { ArrowRight, Sparkles } from 'lucide-react';
 import { ThemeMode, UserProfile } from '../types';
-import { formatDateLabel, normalizeHandle } from '../utils/formatters';
 import ThemeToggle from '../components/ThemeToggle';
+import { isSupabaseConfigured, supabase } from '../services/supabaseClient';
 
 interface AuthPageProps {
   onLogin: (profile: UserProfile) => void;
@@ -12,27 +12,90 @@ interface AuthPageProps {
 
 export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProps) {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
-  const [name, setName] = useState('Dynal Khan');
-  const [username, setUsername] = useState('@dynalkhan');
+  const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = name.trim() || 'Creator Member';
-    const cleanHandle = normalizeHandle(username);
+    setMessage('');
 
-    onLogin({
-      id: `local-user-${Date.now()}`,
-      name: cleanName,
-      username: cleanHandle,
-      email: email.trim(),
-      bio: 'Facebook Page creator using Creator World.',
-      avatarUrl:
-        'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=240&q=80',
-      coverUrl:
-        'https://images.unsplash.com/photo-1557683316-973673baf926?auto=format&fit=crop&w=1000&q=80',
-      joinedAt: formatDateLabel(),
-    });
+    if (!supabase || !isSupabaseConfigured) {
+      setMessage('Supabase کی URL اور Publishable Key چیک کریں۔');
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      const cleanEmail = email.trim().toLowerCase();
+      let authUser;
+
+      if (mode === 'signup') {
+        if (name.trim().length < 2 || username.trim().length < 3) {
+          throw new Error('نام اور کم از کم 3 حروف کا Username درج کریں۔');
+        }
+
+        const { data, error } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: {
+            data: {
+              display_name: name.trim(),
+              username: username.trim().replace(/^@/, '').toLowerCase()
+            }
+          }
+        });
+
+        if (error) throw error;
+
+        if (!data.session || !data.user) {
+          setMessage('اکاؤنٹ بن گیا۔ اپنے Email میں تصدیقی لنک کھولیں، پھر Login کریں۔');
+          return;
+        }
+
+        authUser = data.user;
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password
+        });
+
+        if (error) throw error;
+        authUser = data.user;
+      }
+
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('id, display_name, username, bio, created_at')
+        .eq('id', authUser.id)
+        .single();
+
+      if (profileError) {
+        throw new Error('Profile نہیں ملی۔ Supabase کی profiles table چیک کریں۔');
+      }
+
+      onLogin({
+        id: authUser.id,
+        name: profile.display_name || 'Creator Member',
+        username: `@${String(profile.username || 'creator').replace(/^@/, '')}`,
+        email: authUser.email || cleanEmail,
+        bio: profile.bio || 'Facebook Page creator using Creator World.',
+        avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=240&q=80',
+        coverUrl: 'https://images.unsplash.com/photo-1557683316-973673baf926?auto=format&fit=crop&w=1000&q=80',
+        joinedAt: profile.created_at
+          ? new Date(profile.created_at).toLocaleDateString()
+          : new Date().toLocaleDateString()
+      });
+
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Login میں مسئلہ پیش آیا۔');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -42,98 +105,69 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
           <Sparkles className="w-3.5 h-3.5" />
           <span>Creator World</span>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
-            DEMO AUTH
-          </span>
-          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
-        </div>
+        <ThemeToggle theme={theme} onToggle={onToggleTheme} />
       </div>
 
       <div className="my-auto py-8">
-        <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+        <h1 className="text-3xl font-bold text-slate-900 dark:text-white">
           Welcome to Creator World
         </h1>
+
         <p className="mt-2 text-xs text-slate-600 dark:text-zinc-400">
-          DEMO local session: profile data is stored on this device only. No external login server or password verification is configured.
+          اپنا حقیقی اکاؤنٹ بنائیں یا Login کریں۔
         </p>
 
         <div className="mt-5 grid grid-cols-2 p-1 rounded-xl bg-rose-100/80 dark:bg-zinc-800 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => setMode('login')}
-            className={`py-2 rounded-lg transition ${
-              mode === 'login'
-                ? 'bg-white dark:bg-zinc-900 text-rose-600 dark:text-rose-400 shadow-xs'
-                : 'text-slate-600 dark:text-zinc-400'
-            }`}
-          >
-            Login (DEMO)
+          <button type="button" onClick={() => { setMode('login'); setMessage(''); }}
+            className={`py-2 rounded-lg ${mode === 'login' ? 'bg-white dark:bg-zinc-900 text-rose-600' : ''}`}>
+            Login
           </button>
-          <button
-            type="button"
-            onClick={() => setMode('signup')}
-            className={`py-2 rounded-lg transition ${
-              mode === 'signup'
-                ? 'bg-white dark:bg-zinc-900 text-rose-600 dark:text-rose-400 shadow-xs'
-                : 'text-slate-600 dark:text-zinc-400'
-            }`}
-          >
-            Sign Up (DEMO)
+
+          <button type="button" onClick={() => { setMode('signup'); setMessage(''); }}
+            className={`py-2 rounded-lg ${mode === 'signup' ? 'bg-white dark:bg-zinc-900 text-rose-600' : ''}`}>
+            Sign Up
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
-              Display Name
-            </label>
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-xl border border-rose-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-rose-500"
-            />
-          </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
-              Username
-            </label>
-            <input
-              type="text"
-              required
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              className="w-full rounded-xl border border-rose-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-rose-500"
-            />
-          </div>
+          {mode === 'signup' && (
+            <>
+              <input required value={name} onChange={e => setName(e.target.value)}
+                placeholder="Display Name"
+                className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900" />
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
-              Email (Optional, stored locally)
-            </label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="creator@example.com"
-              className="w-full rounded-xl border border-rose-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-rose-500"
-            />
-          </div>
+              <input required value={username} onChange={e => setUsername(e.target.value)}
+                placeholder="Username"
+                className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900" />
+            </>
+          )}
 
-          <button
-            type="submit"
-            className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 text-white font-semibold text-sm py-3 shadow-lg shadow-rose-500/25 hover:opacity-95 active:scale-[0.99] transition"
-          >
-            <span>{mode === 'login' ? 'Start Local Session' : 'Create Local Profile'}</span>
-            <ArrowRight className="w-4 h-4" />
+          <input type="email" required value={email}
+            onChange={e => setEmail(e.target.value)}
+            placeholder="Email"
+            className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900" />
+
+          <input type="password" required minLength={6}
+            value={password} onChange={e => setPassword(e.target.value)}
+            placeholder="Password (کم از کم 6 حروف)"
+            className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900" />
+
+          {message && (
+            <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+              {message}
+            </p>
+          )}
+
+          <button disabled={busy} type="submit"
+            className="w-full rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 text-white font-semibold py-3 disabled:opacity-60">
+            {busy ? 'Please wait…' : mode === 'login' ? 'Login Securely' : 'Create Account'}
+            <ArrowRight className="inline w-4 h-4 ml-2" />
           </button>
         </form>
       </div>
 
-      <p className="text-center text-xs text-slate-400 dark:text-zinc-500">
+      <p className="text-center text-xs text-slate-400">
         com.creatorworld.app • Facebook Pages Only
       </p>
     </div>
