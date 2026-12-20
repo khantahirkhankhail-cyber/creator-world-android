@@ -1,7 +1,19 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, Facebook, Landmark, Settings, Sparkles } from 'lucide-react';
-import { PostItem, ThemeMode, UserProfile } from '../types';
+import {
+  BarChart3,
+  Facebook,
+  Landmark,
+  Settings,
+  Sparkles,
+} from 'lucide-react';
+
+import type {
+  PostItem,
+  ThemeMode,
+  UserProfile,
+} from '../types';
+
 import { storageService } from '../services/storageService';
 import { formatTimeLabel } from '../utils/formatters';
 import PostCard from '../components/PostCard';
@@ -13,30 +25,42 @@ interface HomePageProps {
   onToggleTheme: () => void;
 }
 
-export default function HomePage({ user, theme, onToggleTheme }: HomePageProps) {
-  const [posts, setPosts] = useState<PostItem[]>(() => storageService.getPosts());
+export default function HomePage({
+  user,
+  theme,
+  onToggleTheme,
+}: HomePageProps) {
+  const [posts, setPosts] = useState<PostItem[]>(() =>
+    storageService.getPosts()
+  );
 
   const handleToggleLike = (postId: string) => {
-    const updated = posts.map((p) =>
-      p.id === postId
+    const updated = posts.map((post) =>
+      post.id === postId
         ? {
-            ...p,
-            likedByMe: !p.likedByMe,
-            likes: p.likedByMe ? Math.max(0, p.likes - 1) : p.likes + 1,
+            ...post,
+            likedByMe: !post.likedByMe,
+            likes: post.likedByMe
+              ? Math.max(0, post.likes - 1)
+              : post.likes + 1,
           }
-        : p
+        : post
     );
+
     setPosts(updated);
     storageService.savePosts(updated);
   };
 
-  const handleAddComment = (postId: string, text: string) => {
-    const updated = posts.map((p) =>
-      p.id === postId
+  const handleAddComment = (
+    postId: string,
+    text: string
+  ) => {
+    const updated = posts.map((post) =>
+      post.id === postId
         ? {
-            ...p,
+            ...post,
             comments: [
-              ...p.comments,
+              ...post.comments,
               {
                 id: `c-${Date.now()}`,
                 author: user.name,
@@ -45,14 +69,24 @@ export default function HomePage({ user, theme, onToggleTheme }: HomePageProps) 
               },
             ],
           }
-        : p
+        : post
     );
+
     setPosts(updated);
     storageService.savePosts(updated);
   };
 
   const handleDelete = (postId: string) => {
-    const updated = posts.filter((p) => p.id !== postId);
+    const post = posts.find((item) => item.id === postId);
+
+    if (!post || post.authorId !== user.id) {
+      return;
+    }
+
+    const updated = posts.filter(
+      (item) => item.id !== postId
+    );
+
     setPosts(updated);
     storageService.savePosts(updated);
   };
@@ -68,13 +102,18 @@ export default function HomePage({ user, theme, onToggleTheme }: HomePageProps) 
                 Creator World
               </h1>
             </div>
+
             <p className="text-[11px] text-slate-500 dark:text-zinc-400">
               {user.name} • {user.username}
             </p>
           </div>
 
           <div className="flex items-center gap-2">
-            <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+            <ThemeToggle
+              theme={theme}
+              onToggle={onToggleTheme}
+            />
+
             <Link
               to="/settings"
               aria-label="Settings"
@@ -99,7 +138,7 @@ export default function HomePage({ user, theme, onToggleTheme }: HomePageProps) 
             className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-100 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
           >
             <Landmark className="w-4 h-4 shrink-0" />
-            <span className="truncate">DEMO Bank</span>
+            <span className="truncate">Creator Bank</span>
           </Link>
 
           <Link
@@ -116,8 +155,9 @@ export default function HomePage({ user, theme, onToggleTheme }: HomePageProps) 
         {posts.length === 0 ? (
           <div className="rounded-2xl border border-rose-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 text-center space-y-3">
             <p className="text-xs text-slate-500 dark:text-zinc-400">
-              Your local feed is empty.
+              Your feed is empty.
             </p>
+
             <Link
               to="/create"
               className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold"
@@ -131,7 +171,7 @@ export default function HomePage({ user, theme, onToggleTheme }: HomePageProps) 
               key={post.id}
               post={post}
               currentUserName={user.name}
-              canDelete={post.authorId === user.id || Boolean(post.isDemo)}
+              canDelete={post.authorId === user.id}
               onToggleLike={handleToggleLike}
               onAddComment={handleAddComment}
               onDelete={handleDelete}
