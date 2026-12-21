@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 
 import { UserProfile } from './types';
 import { storageService } from './services/storageService';
@@ -34,6 +36,73 @@ export default function App() {
     }
 
     let active = true;
+
+    const handleOAuthUrl = async (url: string) => {
+      try {
+        const parsedUrl = new URL(url);
+
+        if (parsedUrl.protocol !== 'creatorworld:') return;
+
+        const code = parsedUrl.searchParams.get('code');
+
+        if (code) {
+          const { error } = await supabase!.auth.exchangeCodeForSession(code);
+
+          if (error) {
+            console.error('Facebook login error:', error.message);
+          }
+
+          return;
+        }
+
+        const hashParams = new URLSearchParams(
+          parsedUrl.hash.replace(/^#/, '')
+        );
+
+        const accessToken = hashParams.get('access_token');
+        const refreshToken = hashParams.get('refresh_token');
+
+        if (accessToken && refreshToken) {
+          const { error } = await supabase!.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken
+          });
+
+          if (error) {
+            console.error('Facebook session error:', error.message);
+          }
+        }
+      } catch (error) {
+        console.error('OAuth callback error:', error);
+      }
+    };
+
+    let urlListener:
+      | { remove: () => Promise<void> }
+      | undefined;
+
+    const setupDeepLink = async () => {
+      if (!Capacitor.isNativePlatform()) return;
+
+      try {
+        urlListener = await CapacitorApp.addListener(
+          'appUrlOpen',
+          async (event) => {
+            await handleOAuthUrl(event.url);
+          }
+        );
+
+        const launch = await CapacitorApp.getLaunchUrl();
+
+        if (launch?.url) {
+          await handleOAuthUrl(launch.url);
+        }
+      } catch (error) {
+        console.error('Deep link setup error:', error);
+      }
+    };
+
+    setupDeepLink();
 
     const loadProfile = async (userId: string) => {
       const { data, error } = await supabase!
@@ -106,6 +175,10 @@ export default function App() {
     return () => {
       active = false;
       authListener.subscription.unsubscribe();
+
+      if (urlListener) {
+        urlListener.remove();
+      }
     };
   }, []);
 
@@ -153,7 +226,6 @@ export default function App() {
   return (
     <HashRouter>
       <div className="min-h-screen bg-rose-50/50 dark:bg-zinc-950 text-slate-900 dark:text-slate-100 transition-colors">
-
         <div className="mx-auto max-w-lg min-h-screen bg-white/85 dark:bg-zinc-900/95 shadow-xl shadow-rose-950/5 border-x border-rose-100/80 dark:border-zinc-800 pb-24">
 
           <Routes>
