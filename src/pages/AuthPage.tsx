@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Sparkles } from 'lucide-react';
+import { ArrowRight, Sparkles, Facebook } from 'lucide-react';
 import { ThemeMode, UserProfile } from '../types';
 import ThemeToggle from '../components/ThemeToggle';
 import { isSupabaseConfigured, supabase } from '../services/supabaseClient';
@@ -18,6 +18,35 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+
+  const handleFacebookLogin = async () => {
+    setMessage('');
+
+    if (!supabase || !isSupabaseConfigured) {
+      setMessage('Supabase کی سیٹنگ چیک کریں۔');
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'facebook',
+        options: {
+          redirectTo: 'creatorworld://meta-oauth',
+          scopes: 'email,public_profile,pages_show_list,pages_read_engagement,pages_manage_posts'
+        }
+      });
+
+      if (error) throw error;
+
+    } catch (err) {
+      setMessage(
+        err instanceof Error ? err.message : 'Facebook Login میں مسئلہ پیش آیا۔'
+      );
+      setBusy(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,15 +129,18 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
 
   return (
     <div className="mx-auto max-w-md min-h-screen flex flex-col justify-between px-6 py-8">
+
       <div className="flex items-center justify-between">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-semibold">
           <Sparkles className="w-3.5 h-3.5" />
           <span>Creator World</span>
         </div>
+
         <ThemeToggle theme={theme} onToggle={onToggleTheme} />
       </div>
 
       <div className="my-auto py-8">
+
         <h1 className="text-3xl font-bold text-slate-900 dark:text-white">
           Welcome to Creator World
         </h1>
@@ -117,14 +149,42 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
           اپنا حقیقی اکاؤنٹ بنائیں یا Login کریں۔
         </p>
 
-        <div className="mt-5 grid grid-cols-2 p-1 rounded-xl bg-rose-100/80 dark:bg-zinc-800 text-xs font-semibold">
-          <button type="button" onClick={() => { setMode('login'); setMessage(''); }}
-            className={`py-2 rounded-lg ${mode === 'login' ? 'bg-white dark:bg-zinc-900 text-rose-600' : ''}`}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={handleFacebookLogin}
+          className="mt-6 w-full flex items-center justify-center gap-3 rounded-xl bg-[#1877F2] text-white font-semibold py-3 disabled:opacity-60"
+        >
+          <Facebook className="w-5 h-5" />
+          {busy ? 'Please wait…' : 'Continue with Facebook'}
+        </button>
+
+        <div className="my-5 flex items-center gap-3">
+          <div className="h-px flex-1 bg-slate-200 dark:bg-zinc-700" />
+          <span className="text-xs text-slate-400">OR</span>
+          <div className="h-px flex-1 bg-slate-200 dark:bg-zinc-700" />
+        </div>
+
+        <div className="grid grid-cols-2 p-1 rounded-xl bg-rose-100/80 dark:bg-zinc-800 text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('login');
+              setMessage('');
+            }}
+            className={`py-2 rounded-lg ${mode === 'login' ? 'bg-white dark:bg-zinc-900 text-rose-600' : ''}`}
+          >
             Login
           </button>
 
-          <button type="button" onClick={() => { setMode('signup'); setMessage(''); }}
-            className={`py-2 rounded-lg ${mode === 'signup' ? 'bg-white dark:bg-zinc-900 text-rose-600' : ''}`}>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('signup');
+              setMessage('');
+            }}
+            className={`py-2 rounded-lg ${mode === 'signup' ? 'bg-white dark:bg-zinc-900 text-rose-600' : ''}`}
+          >
             Sign Up
           </button>
         </div>
@@ -133,25 +193,42 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
 
           {mode === 'signup' && (
             <>
-              <input required value={name} onChange={e => setName(e.target.value)}
+              <input
+                required
+                value={name}
+                onChange={e => setName(e.target.value)}
                 placeholder="Display Name"
-                className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900" />
+                className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900"
+              />
 
-              <input required value={username} onChange={e => setUsername(e.target.value)}
+              <input
+                required
+                value={username}
+                onChange={e => setUsername(e.target.value)}
                 placeholder="Username"
-                className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900" />
+                className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900"
+              />
             </>
           )}
 
-          <input type="email" required value={email}
+          <input
+            type="email"
+            required
+            value={email}
             onChange={e => setEmail(e.target.value)}
             placeholder="Email"
-            className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900" />
+            className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900"
+          />
 
-          <input type="password" required minLength={6}
-            value={password} onChange={e => setPassword(e.target.value)}
+          <input
+            type="password"
+            required
+            minLength={6}
+            value={password}
+            onChange={e => setPassword(e.target.value)}
             placeholder="Password (کم از کم 6 حروف)"
-            className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900" />
+            className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900"
+          />
 
           {message && (
             <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
@@ -159,17 +236,27 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
             </p>
           )}
 
-          <button disabled={busy} type="submit"
-            className="w-full rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 text-white font-semibold py-3 disabled:opacity-60">
-            {busy ? 'Please wait…' : mode === 'login' ? 'Login Securely' : 'Create Account'}
+          <button
+            disabled={busy}
+            type="submit"
+            className="w-full rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 text-white font-semibold py-3 disabled:opacity-60"
+          >
+            {busy
+              ? 'Please wait…'
+              : mode === 'login'
+                ? 'Login Securely'
+                : 'Create Account'}
+
             <ArrowRight className="inline w-4 h-4 ml-2" />
           </button>
+
         </form>
       </div>
 
       <p className="text-center text-xs text-slate-400">
         com.creatorworld.app • Facebook Pages Only
       </p>
+
     </div>
   );
 }
