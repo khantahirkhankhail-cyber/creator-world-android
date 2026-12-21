@@ -18,8 +18,8 @@ import { metaGraphService } from '../services/metaGraphService';
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 
 export default function FacebookManagerPage() {
-  const [userToken, setUserToken] = useState(
-    () => storageService.getFacebookUserToken()
+  const [userToken, setUserToken] = useState<string>(
+    () => storageService.getFacebookUserToken() ?? ''
   );
 
   const [pages, setPages] = useState<FacebookPageAccount[]>(
@@ -46,7 +46,6 @@ export default function FacebookManagerPage() {
   const selectedPage =
     pages.find((page) => page.id === selectedPageId) || null;
 
-  // Preview URL کی پرانی فائل کو خودکار صاف کریں
   useEffect(() => {
     return () => {
       if (imagePreview) {
@@ -59,7 +58,7 @@ export default function FacebookManagerPage() {
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const trimmed = userToken.trim();
+    const trimmed = (userToken ?? '').trim();
 
     if (!trimmed) {
       setError('پہلے Meta User Access Token درج کریں۔');
@@ -78,12 +77,10 @@ export default function FacebookManagerPage() {
         return;
       }
 
-      // صرف کامیاب کنکشن پر نیا Token محفوظ کریں
       storageService.setFacebookUserToken(trimmed);
-
-      // نئے Pages محفوظ کریں
       storageService.saveFacebookPages(result.pages);
 
+      setUserToken(trimmed);
       setPages(result.pages);
       setSelectedPageId(result.pages[0].id);
 
@@ -101,7 +98,7 @@ export default function FacebookManagerPage() {
     }
   };
 
-  // صرف User Token ہٹائیں، محفوظ Pages برقرار رکھیں
+  // User Token ہٹائیں
   const handleDisconnect = () => {
     const confirmed = window.confirm(
       'کیا آپ Meta User Token ہٹانا چاہتے ہیں؟ محفوظ Facebook Pages برقرار رہیں گے۔'
@@ -296,7 +293,7 @@ export default function FacebookManagerPage() {
         <input
           type="password"
           placeholder="Paste Meta User Access Token"
-          value={userToken}
+          value={userToken ?? ''}
           onChange={(e) => setUserToken(e.target.value)}
           autoComplete="off"
           className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 px-3 py-3 text-xs outline-none focus:ring-2 focus:ring-blue-500"
@@ -545,6 +542,7 @@ export default function FacebookManagerPage() {
           Token Expire ہونے پر دوبارہ اجازت درکار ہو سکتی ہے۔
         </p>
       </div>
+
     </div>
   );
 }
