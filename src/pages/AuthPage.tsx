@@ -10,7 +10,11 @@ interface AuthPageProps {
   onToggleTheme: () => void;
 }
 
-export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProps) {
+export default function AuthPage({
+  onLogin,
+  theme,
+  onToggleTheme
+}: AuthPageProps) {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
@@ -23,7 +27,7 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
     setMessage('');
 
     if (!supabase || !isSupabaseConfigured) {
-      setMessage('Supabase کی سیٹنگ چیک کریں۔');
+      setMessage('Please check Supabase configuration.');
       return;
     }
 
@@ -34,7 +38,8 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
         provider: 'facebook',
         options: {
           redirectTo: 'creatorworld://meta-oauth',
-          scopes: 'email,public_profile,pages_show_list,pages_read_engagement,pages_manage_posts'
+          scopes:
+            'public_profile,pages_show_list,pages_read_engagement,pages_manage_posts'
         }
       });
 
@@ -42,8 +47,11 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
 
     } catch (err) {
       setMessage(
-        err instanceof Error ? err.message : 'Facebook Login میں مسئلہ پیش آیا۔'
+        err instanceof Error
+          ? err.message
+          : 'Facebook Login failed. Please try again.'
       );
+
       setBusy(false);
     }
   };
@@ -53,7 +61,7 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
     setMessage('');
 
     if (!supabase || !isSupabaseConfigured) {
-      setMessage('Supabase کی URL اور Publishable Key چیک کریں۔');
+      setMessage('Please check Supabase URL and Publishable Key.');
       return;
     }
 
@@ -65,7 +73,9 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
 
       if (mode === 'signup') {
         if (name.trim().length < 2 || username.trim().length < 3) {
-          throw new Error('نام اور کم از کم 3 حروف کا Username درج کریں۔');
+          throw new Error(
+            'Enter your name and a username with at least 3 characters.'
+          );
         }
 
         const { data, error } = await supabase.auth.signUp({
@@ -82,11 +92,14 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
         if (error) throw error;
 
         if (!data.session || !data.user) {
-          setMessage('اکاؤنٹ بن گیا۔ اپنے Email میں تصدیقی لنک کھولیں، پھر Login کریں۔');
+          setMessage(
+            'Account created. Please verify your email and then log in.'
+          );
           return;
         }
 
         authUser = data.user;
+
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
           email: cleanEmail,
@@ -94,6 +107,7 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
         });
 
         if (error) throw error;
+
         authUser = data.user;
       }
 
@@ -104,7 +118,9 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
         .single();
 
       if (profileError) {
-        throw new Error('Profile نہیں ملی۔ Supabase کی profiles table چیک کریں۔');
+        throw new Error(
+          'Profile not found. Please check the Supabase profiles table.'
+        );
       }
 
       onLogin({
@@ -113,15 +129,22 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
         username: `@${String(profile.username || 'creator').replace(/^@/, '')}`,
         email: authUser.email || cleanEmail,
         bio: profile.bio || 'Facebook Page creator using Creator World.',
-        avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=240&q=80',
-        coverUrl: 'https://images.unsplash.com/photo-1557683316-973673baf926?auto=format&fit=crop&w=1000&q=80',
+        avatarUrl:
+          'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=240&q=80',
+        coverUrl:
+          'https://images.unsplash.com/photo-1557683316-973673baf926?auto=format&fit=crop&w=1000&q=80',
         joinedAt: profile.created_at
           ? new Date(profile.created_at).toLocaleDateString()
           : new Date().toLocaleDateString()
       });
 
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Login میں مسئلہ پیش آیا۔');
+      setMessage(
+        err instanceof Error
+          ? err.message
+          : 'Login failed. Please try again.'
+      );
+
     } finally {
       setBusy(false);
     }
@@ -136,7 +159,10 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
           <span>Creator World</span>
         </div>
 
-        <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+        <ThemeToggle
+          theme={theme}
+          onToggle={onToggleTheme}
+        />
       </div>
 
       <div className="my-auto py-8">
@@ -146,7 +172,7 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
         </h1>
 
         <p className="mt-2 text-xs text-slate-600 dark:text-zinc-400">
-          اپنا حقیقی اکاؤنٹ بنائیں یا Login کریں۔
+          Create your account or login to continue.
         </p>
 
         <button
@@ -161,18 +187,25 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
 
         <div className="my-5 flex items-center gap-3">
           <div className="h-px flex-1 bg-slate-200 dark:bg-zinc-700" />
+
           <span className="text-xs text-slate-400">OR</span>
+
           <div className="h-px flex-1 bg-slate-200 dark:bg-zinc-700" />
         </div>
 
         <div className="grid grid-cols-2 p-1 rounded-xl bg-rose-100/80 dark:bg-zinc-800 text-xs font-semibold">
+
           <button
             type="button"
             onClick={() => {
               setMode('login');
               setMessage('');
             }}
-            className={`py-2 rounded-lg ${mode === 'login' ? 'bg-white dark:bg-zinc-900 text-rose-600' : ''}`}
+            className={`py-2 rounded-lg ${
+              mode === 'login'
+                ? 'bg-white dark:bg-zinc-900 text-rose-600'
+                : ''
+            }`}
           >
             Login
           </button>
@@ -183,10 +216,15 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
               setMode('signup');
               setMessage('');
             }}
-            className={`py-2 rounded-lg ${mode === 'signup' ? 'bg-white dark:bg-zinc-900 text-rose-600' : ''}`}
+            className={`py-2 rounded-lg ${
+              mode === 'signup'
+                ? 'bg-white dark:bg-zinc-900 text-rose-600'
+                : ''
+            }`}
           >
             Sign Up
           </button>
+
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
@@ -226,7 +264,7 @@ export default function AuthPage({ onLogin, theme, onToggleTheme }: AuthPageProp
             minLength={6}
             value={password}
             onChange={e => setPassword(e.target.value)}
-            placeholder="Password (کم از کم 6 حروف)"
+            placeholder="Password (minimum 6 characters)"
             className="w-full rounded-xl border p-3 text-sm dark:bg-zinc-900"
           />
 
