@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+
 import { App as CapacitorApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 
 import { UserProfile } from './types';
@@ -36,20 +38,25 @@ export default function App() {
     }
 
     let active = true;
+    let urlListener: { remove: () => Promise<void> } | undefined;
+    let browserListener: { remove: () => Promise<void> } | undefined;
 
     const handleOAuthUrl = async (url: string) => {
       try {
         const parsedUrl = new URL(url);
 
-        if (parsedUrl.protocol !== 'creatorworld:') return;
+        if (parsedUrl.protocol !== 'creatorworld:') {
+          return;
+        }
 
         const code = parsedUrl.searchParams.get('code');
 
         if (code) {
-          const { error } = await supabase!.auth.exchangeCodeForSession(code);
+          const { error } =
+            await supabase.auth.exchangeCodeForSession(code);
 
           if (error) {
-            console.error('Facebook login error:', error.message);
+            console.error('OAuth exchange error:', error.message);
           }
 
           return;
@@ -63,23 +70,20 @@ export default function App() {
         const refreshToken = hashParams.get('refresh_token');
 
         if (accessToken && refreshToken) {
-          const { error } = await supabase!.auth.setSession({
+          const { error } = await supabase.auth.setSession({
             access_token: accessToken,
             refresh_token: refreshToken
           });
 
           if (error) {
-            console.error('Facebook session error:', error.message);
+            console.error('OAuth session error:', error.message);
           }
         }
+
       } catch (error) {
         console.error('OAuth callback error:', error);
       }
     };
-
-    let urlListener:
-      | { remove: () => Promise<void> }
-      | undefined;
 
     const setupDeepLink = async () => {
       if (!Capacitor.isNativePlatform()) return;
@@ -92,70 +96,99 @@ export default function App() {
           }
         );
 
+        browserListener = await Browser.addListener(
+          'browserFinished',
+          () => {
+            console.log('Facebook browser closed.');
+          }
+        );
+
         const launch = await CapacitorApp.getLaunchUrl();
 
         if (launch?.url) {
           await handleOAuthUrl(launch.url);
         }
+
       } catch (error) {
-        console.error('Deep link setup error:', error);
+        console.error('Deep link initialization error:', error);
       }
     };
 
     setupDeepLink();
 
     const loadProfile = async (userId: string) => {
-      const { data, error } = await supabase!
-        .from('profiles')
-        .select('id, display_name, username, bio, created_at')
-        .eq('id', userId)
-        .single();
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('id, display_name, username, bio, created_at')
+          .eq('id', userId)
+          .single();
 
-      if (!active) return;
+        if (!active) return;
 
-      if (error || !data) {
-        setUser(null);
-        storageService.clearUser();
-        return;
+        if (error || !data) {
+          console.error('Profile loading error:', error?.message);
+
+          setUser(null);
+          storageService.clearUser();
+          return;
+        }
+
+        const profile: UserProfile = {
+          id: data.id,
+          name: data.display_name || 'Creator Member',
+          username: `@${String(data.username || 'creator').replace(/^@/, '')}`,
+          email: '',
+          bio: data.bio || 'Facebook Page creator using Creator World.',
+          avatarUrl:
+            'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=240&q=80',
+          coverUrl:
+            'https://images.unsplash.com/photo-1557683316-973673baf926?auto=format&fit=crop&w=1000&q=80',
+          joinedAt: data.created_at
+            ? new Date(data.created_at).toLocaleDateString()
+            : new Date().toLocaleDateString()
+        };
+
+        setUser(profile);
+        storageService.setUser(profile);
+
+      } catch (error) {
+        console.error('Profile error:', error);
+
+        if (active) {
+          setUser(null);
+          storageService.clearUser();
+        }
       }
-
-      const profile: UserProfile = {
-        id: data.id,
-        name: data.display_name || 'Creator Member',
-        username: `@${String(data.username || 'creator').replace(/^@/, '')}`,
-        email: '',
-        bio: data.bio || 'Facebook Page creator using Creator World.',
-        avatarUrl:
-          'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=240&q=80',
-        coverUrl:
-          'https://images.unsplash.com/photo-1557683316-973673baf926?auto=format&fit=crop&w=1000&q=80',
-        joinedAt: data.created_at
-          ? new Date(data.created_at).toLocaleDateString()
-          : new Date().toLocaleDateString()
-      };
-
-      setUser(profile);
-      storageService.setUser(profile);
     };
 
-    const { data: authListener } = supabase.auth.onAuthStateChange(
-      (event, session) => {
-        setTimeout(() => {
-          if (!active) return;
+    const { data: authListener } =
+      supabase.auth.onAuthStateChange((event, session) => {
 
-          if (event === 'SIGNED_OUT' || !session?.user) {
-            setUser(null);
-            storageService.clearUser();
-            setLoading(false);
-            return;
-          }
+        if (!active) return;
 
-          loadProfile(session.user.id).finally(() => {
-            if (active) setLoading(false);
-          });
-        }, 0);
-      }
-    );
+        if (event === 'SIGNED_OUT' || !session?.user) {
+          setUser(null);
+          storageService.clearUser();
+          setLoading(false);
+          return;
+        }
+
+        if (
+          event === 'SIGNED_IN' ||
+          event === 'TOKEN_REFRESHED' ||
+          event === 'INITIAL_SESSION' ||
+          event === 'USER_UPDATED'
+        ) {
+          setTimeout(() => {
+            if (!active) return;
+
+            loadProfile(session.user.id).finally(() => {
+              if (active) setLoading(false);
+            });
+          }, 0);
+        }
+      });
 
     supabase.auth.getSession().then(({ data, error }) => {
       if (!active) return;
@@ -174,12 +207,18 @@ export default function App() {
 
     return () => {
       active = false;
+
       authListener.subscription.unsubscribe();
 
       if (urlListener) {
         urlListener.remove();
       }
+
+      if (browserListener) {
+        browserListener.remove();
+      }
     };
+
   }, []);
 
   const handleLogin = (profile: UserProfile) => {
@@ -226,9 +265,11 @@ export default function App() {
   return (
     <HashRouter>
       <div className="min-h-screen bg-rose-50/50 dark:bg-zinc-950 text-slate-900 dark:text-slate-100 transition-colors">
+
         <div className="mx-auto max-w-lg min-h-screen bg-white/85 dark:bg-zinc-900/95 shadow-xl shadow-rose-950/5 border-x border-rose-100/80 dark:border-zinc-800 pb-24">
 
           <Routes>
+
             <Route
               path="/"
               element={
@@ -241,7 +282,9 @@ export default function App() {
             />
 
             <Route path="/photos" element={<PhotosPage />} />
+
             <Route path="/reels" element={<ReelsPage />} />
+
             <Route path="/stories" element={<StoriesPage />} />
 
             <Route
@@ -262,7 +305,9 @@ export default function App() {
             />
 
             <Route path="/bank" element={<CreatorBankPage />} />
+
             <Route path="/facebook" element={<FacebookManagerPage />} />
+
             <Route path="/dashboard" element={<DashboardPage />} />
 
             <Route
@@ -282,11 +327,13 @@ export default function App() {
               path="*"
               element={<Navigate to="/" replace />}
             />
+
           </Routes>
 
         </div>
 
         <BottomNav />
+
       </div>
     </HashRouter>
   );
