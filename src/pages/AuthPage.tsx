@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowRight, Sparkles, Facebook } from 'lucide-react';
+import { Browser } from '@capacitor/browser';
 import { ThemeMode, UserProfile } from '../types';
 import ThemeToggle from '../components/ThemeToggle';
 import { isSupabaseConfigured, supabase } from '../services/supabaseClient';
@@ -24,6 +25,8 @@ export default function AuthPage({
   const [message, setMessage] = useState('');
 
   const handleFacebookLogin = async () => {
+    if (busy) return;
+
     setMessage('');
 
     if (!supabase || !isSupabaseConfigured) {
@@ -33,31 +36,55 @@ export default function AuthPage({
 
     setBusy(true);
 
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
+      const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'facebook',
         options: {
           redirectTo: 'creatorworld://meta-oauth',
           scopes:
-            'public_profile,pages_show_list,pages_read_engagement,pages_manage_posts'
+            'public_profile,pages_show_list,pages_read_engagement,pages_manage_posts',
+          skipBrowserRedirect: true
         }
       });
 
       if (error) throw error;
 
+      if (!data.url) {
+        throw new Error('Facebook authorization URL was not created.');
+      }
+
+      timeout = setTimeout(() => {
+        setBusy(false);
+        setMessage(
+          'Login is taking too long. Please close the browser and try again.'
+        );
+      }, 90000);
+
+      await Browser.open({
+        url: data.url,
+        presentationStyle: 'popover'
+      });
+
     } catch (err) {
+      if (timeout) clearTimeout(timeout);
+
+      setBusy(false);
+
       setMessage(
         err instanceof Error
           ? err.message
           : 'Facebook Login failed. Please try again.'
       );
-
-      setBusy(false);
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (busy) return;
+
     setMessage('');
 
     if (!supabase || !isSupabaseConfigured) {
@@ -182,14 +209,12 @@ export default function AuthPage({
           className="mt-6 w-full flex items-center justify-center gap-3 rounded-xl bg-[#1877F2] text-white font-semibold py-3 disabled:opacity-60"
         >
           <Facebook className="w-5 h-5" />
-          {busy ? 'Please wait…' : 'Continue with Facebook'}
+          {busy ? 'Opening Facebook…' : 'Continue with Facebook'}
         </button>
 
         <div className="my-5 flex items-center gap-3">
           <div className="h-px flex-1 bg-slate-200 dark:bg-zinc-700" />
-
           <span className="text-xs text-slate-400">OR</span>
-
           <div className="h-px flex-1 bg-slate-200 dark:bg-zinc-700" />
         </div>
 
