@@ -37,9 +37,17 @@ export default function App() {
       return;
     }
 
+    const supabaseClient = supabase;
+
     let active = true;
-    let urlListener: { remove: () => Promise<void> } | undefined;
-    let browserListener: { remove: () => Promise<void> } | undefined;
+
+    let urlListener:
+      | { remove: () => Promise<void> }
+      | undefined;
+
+    let browserListener:
+      | { remove: () => Promise<void> }
+      | undefined;
 
     const handleOAuthUrl = async (url: string) => {
       try {
@@ -53,7 +61,7 @@ export default function App() {
 
         if (code) {
           const { error } =
-            await supabase.auth.exchangeCodeForSession(code);
+            await supabaseClient.auth.exchangeCodeForSession(code);
 
           if (error) {
             console.error('OAuth exchange error:', error.message);
@@ -70,7 +78,7 @@ export default function App() {
         const refreshToken = hashParams.get('refresh_token');
 
         if (accessToken && refreshToken) {
-          const { error } = await supabase.auth.setSession({
+          const { error } = await supabaseClient.auth.setSession({
             access_token: accessToken,
             refresh_token: refreshToken
           });
@@ -118,7 +126,7 @@ export default function App() {
 
     const loadProfile = async (userId: string) => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await supabaseClient
           .from('profiles')
           .select('id, display_name, username, bio, created_at')
           .eq('id', userId)
@@ -163,7 +171,7 @@ export default function App() {
     };
 
     const { data: authListener } =
-      supabase.auth.onAuthStateChange((event, session) => {
+      supabaseClient.auth.onAuthStateChange((event, session) => {
 
         if (!active) return;
 
@@ -190,7 +198,7 @@ export default function App() {
         }
       });
 
-    supabase.auth.getSession().then(({ data, error }) => {
+    supabaseClient.auth.getSession().then(({ data, error }) => {
       if (!active) return;
 
       if (error || !data.session?.user) {
@@ -282,9 +290,7 @@ export default function App() {
             />
 
             <Route path="/photos" element={<PhotosPage />} />
-
             <Route path="/reels" element={<ReelsPage />} />
-
             <Route path="/stories" element={<StoriesPage />} />
 
             <Route
@@ -305,9 +311,7 @@ export default function App() {
             />
 
             <Route path="/bank" element={<CreatorBankPage />} />
-
             <Route path="/facebook" element={<FacebookManagerPage />} />
-
             <Route path="/dashboard" element={<DashboardPage />} />
 
             <Route
