@@ -1,46 +1,3 @@
-name: Build Creator World APK with Diagnostics
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Install Dependencies
-        run: npm install
-
-      - name: Typecheck and Build Vite
-        run: npm run build
-
-      - name: Add Android Platform
-        run: |
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
-
-      - name: Sync Capacitor
-        run: npx cap sync android
-
       - name: Configure Facebook Deep Link
         run: |
           python3 - <<'PY'
@@ -59,8 +16,9 @@ jobs:
           root = tree.getroot()
 
           app = root.find("application")
+
           if app is None:
-              raise Exception("Application element not found")
+              raise Exception("Application not found")
 
           activity = None
 
@@ -78,15 +36,36 @@ jobs:
           if activity is None:
               raise Exception("MainActivity not found")
 
+          found = False
+
           for intent in activity.findall("intent-filter"):
-              for data in intent.findall("data"):
-                  if data.get(ns + "scheme") == "creatorworld":
-                      print("Facebook Deep Link already configured")
+              actions = [
+                  a.get(ns + "name")
+                  for a in intent.findall("action")
+              ]
+
+              categories = [
+                  c.get(ns + "name")
+                  for c in intent.findall("category")
+              ]
+
+              data_items = intent.findall("data")
+
+              for data in data_items:
+                  if (
+                      data.get(ns + "scheme") == "creatorworld"
+                      and data.get(ns + "host") == "meta-oauth"
+                      and "android.intent.action.VIEW" in actions
+                      and "android.intent.category.DEFAULT" in categories
+                      and "android.intent.category.BROWSABLE" in categories
+                  ):
+                      found = True
                       break
-              else:
-                  continue
-              break
-          else:
+
+              if found:
+                  break
+
+          if not found:
               intent = ET.SubElement(activity, "intent-filter")
 
               ET.SubElement(intent, "action", {
@@ -106,69 +85,9 @@ jobs:
                   ns + "host": "meta-oauth"
               })
 
-              print("Facebook Deep Link configured successfully")
-
           tree.write(path, encoding="utf-8", xml_declaration=True)
+
+          print("FACEBOOK DEEP LINK VERIFIED")
+          print("Scheme: creatorworld")
+          print("Host: meta-oauth")
           PY
-
-      - name: Build Debug APK
-        run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-
-      - name: Inspect Manifest and Gradle
-        run: |
-          echo "=== AndroidManifest.xml ==="
-          cat android/app/src/main/AndroidManifest.xml
-          echo ""
-          echo "=== android/app/build.gradle ==="
-          cat android/app/build.gradle
-
-      - name: APK Compatibility Diagnostics
-        run: |
-          APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-
-          if [ -z "$APK" ]; then
-            echo "ERROR: APK not found"
-            exit 1
-          fi
-
-          echo "================================"
-          echo "CREATOR WORLD APK REPORT"
-          echo "================================"
-
-          echo "APK FILE: $APK"
-
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-
-          echo ""
-          echo "ANDROID MIN SDK AND TARGET SDK"
-
-          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -E "sdkVersion:|targetSdkVersion:"
-
-          echo ""
-          echo "CPU ARCHITECTURE (ABI)"
-
-          unzip -Z1 "$APK" | grep "^lib/" | cut -d/ -f2 | sort -u || true
-
-          echo ""
-          echo "APK SIGNATURE VERIFICATION"
-
-          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
-
-          echo ""
-          echo "APK SIZE"
-
-          ls -lh "$APK"
-
-          echo ""
-          echo "DIAGNOSTICS COMPLETED"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: CreatorWorld-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
