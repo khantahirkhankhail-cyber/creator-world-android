@@ -11,7 +11,6 @@ import { useTheme } from './hooks/useTheme';
 import { supabase, isSupabaseConfigured } from './services/supabaseClient';
 
 import BottomNav from './components/BottomNav';
-
 import AuthPage from './pages/AuthPage';
 import HomePage from './pages/HomePage';
 import PhotosPage from './pages/PhotosPage';
@@ -49,6 +48,91 @@ export default function App() {
       | { remove: () => Promise<void> }
       | undefined;
 
+    const makeProfile = (
+      authUser: {
+        id: string;
+        email?: string;
+        user_metadata?: Record<string, any>;
+      },
+      databaseProfile?: any
+    ): UserProfile => {
+      const metadata = authUser.user_metadata || {};
+
+      const displayName =
+        databaseProfile?.display_name ||
+        metadata.full_name ||
+        metadata.name ||
+        'Facebook Creator';
+
+      const username =
+        databaseProfile?.username ||
+        metadata.user_name ||
+        metadata.preferred_username ||
+        `creator_${authUser.id.slice(0, 8)}`;
+
+      const avatar =
+        metadata.avatar_url ||
+        metadata.picture ||
+        'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=240&q=80';
+
+      return {
+        id: authUser.id,
+        name: displayName,
+        username: `@${String(username).replace(/^@/, '')}`,
+        email: authUser.email || '',
+        bio:
+          databaseProfile?.bio ||
+          'Facebook Page creator using Creator World.',
+        avatarUrl:
+          typeof avatar === 'string'
+            ? avatar
+            : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=240&q=80',
+        coverUrl:
+          'https://images.unsplash.com/photo-1557683316-973673baf926?auto=format&fit=crop&w=1000&q=80',
+        joinedAt: databaseProfile?.created_at
+          ? new Date(databaseProfile.created_at).toLocaleDateString()
+          : new Date().toLocaleDateString()
+      };
+    };
+
+    const loadProfile = async (authUser: {
+      id: string;
+      email?: string;
+      user_metadata?: Record<string, any>;
+    }) => {
+      try {
+        const { data, error } = await supabaseClient
+          .from('profiles')
+          .select('id, display_name, username, bio, created_at')
+          .eq('id', authUser.id)
+          .maybeSingle();
+
+        if (!active) return;
+
+        if (error) {
+          console.warn(
+            'Profile database unavailable. Using Facebook profile:',
+            error.message
+          );
+        }
+
+        const profile = makeProfile(authUser, data || undefined);
+
+        storageService.setUser(profile);
+        setUser(profile);
+
+      } catch (error) {
+        console.error('Profile loading error:', error);
+
+        if (!active) return;
+
+        const fallbackProfile = makeProfile(authUser);
+
+        storageService.setUser(fallbackProfile);
+        setUser(fallbackProfile);
+      }
+    };
+
     const handleOAuthUrl = async (url: string) => {
       try {
         const parsedUrl = new URL(url);
@@ -57,16 +141,35 @@ export default function App() {
           return;
         }
 
+        const callbackError =
+          parsedUrl.searchParams.get('error_description') ||
+          parsedUrl.searchParams.get('error');
+
+        if (callbackError) {
+          console.error('Facebook OAuth error:', callbackError);
+          return;
+        }
+
         const code = parsedUrl.searchParams.get('code');
 
         if (code) {
-          const { error } =
+          const { data, error } =
             await supabaseClient.auth.exchangeCodeForSession(code);
 
           if (error) {
-            console.error('OAuth exchange error:', error.message);
+            console.error(
+              'OAuth code exchange failed:',
+              error.message
+            );
+            return;
           }
 
+          if (data.session?.user) {
+            await loadProfile(data.session.user);
+            setLoading(false);
+          }
+
+          await Browser.close().catch(() => {});
           return;
         }
 
@@ -78,14 +181,25 @@ export default function App() {
         const refreshToken = hashParams.get('refresh_token');
 
         if (accessToken && refreshToken) {
-          const { error } = await supabaseClient.auth.setSession({
+          const { data, error } = await supabaseClient.auth.setSession({
             access_token: accessToken,
             refresh_token: refreshToken
           });
 
           if (error) {
-            console.error('OAuth session error:', error.message);
+            console.error(
+              'OAuth session error:',
+              error.message
+            );
+            return;
           }
+
+          if (data.session?.user) {
+            await loadProfile(data.session.user);
+            setLoading(false);
+          }
+
+          await Browser.close().catch(() => {});
         }
 
       } catch (error) {
@@ -99,7 +213,7 @@ export default function App() {
       try {
         urlListener = await CapacitorApp.addListener(
           'appUrlOpen',
-          async (event) => {
+          async event => {
             await handleOAuthUrl(event.url);
           }
         );
@@ -124,99 +238,62 @@ export default function App() {
 
     setupDeepLink();
 
-    const loadProfile = async (userId: string) => {
-      try {
-        const { data, error } = await supabaseClient
-          .from('profiles')
-          .select('id, display_name, username, bio, created_at')
-          .eq('id', userId)
-          .single();
-
+    const {
+      data: { subscription }
+    } = supabaseClient.auth.onAuthStateChange(
+      (event, session) => {
         if (!active) return;
 
-        if (error || !data) {
-          console.error('Profile loading error:', error?.message);
-
-          setUser(null);
-          storageService.clearUser();
-          return;
-        }
-
-        const profile: UserProfile = {
-          id: data.id,
-          name: data.display_name || 'Creator Member',
-          username: `@${String(data.username || 'creator').replace(/^@/, '')}`,
-          email: '',
-          bio: data.bio || 'Facebook Page creator using Creator World.',
-          avatarUrl:
-            'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=240&q=80',
-          coverUrl:
-            'https://images.unsplash.com/photo-1557683316-973673baf926?auto=format&fit=crop&w=1000&q=80',
-          joinedAt: data.created_at
-            ? new Date(data.created_at).toLocaleDateString()
-            : new Date().toLocaleDateString()
-        };
-
-        setUser(profile);
-        storageService.setUser(profile);
-
-      } catch (error) {
-        console.error('Profile error:', error);
-
-        if (active) {
-          setUser(null);
-          storageService.clearUser();
-        }
-      }
-    };
-
-    const { data: authListener } =
-      supabaseClient.auth.onAuthStateChange((event, session) => {
-
-        if (!active) return;
-
-        if (event === 'SIGNED_OUT' || !session?.user) {
+        if (event === 'SIGNED_OUT') {
           setUser(null);
           storageService.clearUser();
           setLoading(false);
           return;
         }
 
-        if (
-          event === 'SIGNED_IN' ||
-          event === 'TOKEN_REFRESHED' ||
-          event === 'INITIAL_SESSION' ||
-          event === 'USER_UPDATED'
-        ) {
+        if (session?.user) {
           setTimeout(() => {
             if (!active) return;
 
-            loadProfile(session.user.id).finally(() => {
+            loadProfile(session.user).finally(() => {
               if (active) setLoading(false);
             });
           }, 0);
+
+          return;
         }
-      });
 
-    supabaseClient.auth.getSession().then(({ data, error }) => {
-      if (!active) return;
-
-      if (error || !data.session?.user) {
-        setUser(null);
-        storageService.clearUser();
-        setLoading(false);
-        return;
+        if (event === 'INITIAL_SESSION') {
+          setLoading(false);
+        }
       }
+    );
 
-      loadProfile(data.session.user.id).finally(() => {
-        if (active) setLoading(false);
-      });
-    });
+    supabaseClient.auth.getSession().then(
+      ({ data, error }) => {
+        if (!active) return;
+
+        if (error) {
+          console.error('Session loading error:', error.message);
+          setLoading(false);
+          return;
+        }
+
+        if (!data.session?.user) {
+          setLoading(false);
+          return;
+        }
+
+        loadProfile(data.session.user).finally(() => {
+          if (active) setLoading(false);
+        });
+      }
+    );
 
     return () => {
       active = false;
 
-      authListener.subscription.unsubscribe();
+      subscription.unsubscribe();
 
       if (urlListener) {
         urlListener.remove();
@@ -273,11 +350,9 @@ export default function App() {
   return (
     <HashRouter>
       <div className="min-h-screen bg-rose-50/50 dark:bg-zinc-950 text-slate-900 dark:text-slate-100 transition-colors">
-
         <div className="mx-auto max-w-lg min-h-screen bg-white/85 dark:bg-zinc-900/95 shadow-xl shadow-rose-950/5 border-x border-rose-100/80 dark:border-zinc-800 pb-24">
 
           <Routes>
-
             <Route
               path="/"
               element={
@@ -311,7 +386,12 @@ export default function App() {
             />
 
             <Route path="/bank" element={<CreatorBankPage />} />
-            <Route path="/facebook" element={<FacebookManagerPage />} />
+
+            <Route
+              path="/facebook"
+              element={<FacebookManagerPage />}
+            />
+
             <Route path="/dashboard" element={<DashboardPage />} />
 
             <Route
@@ -331,13 +411,11 @@ export default function App() {
               path="*"
               element={<Navigate to="/" replace />}
             />
-
           </Routes>
 
         </div>
 
         <BottomNav />
-
       </div>
     </HashRouter>
   );
